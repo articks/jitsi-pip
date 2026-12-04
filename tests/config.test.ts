@@ -55,6 +55,27 @@ describe('configuration', () => {
         });
     });
 
+    it('allows only exact HTTPS or loopback origins for the iframe adapter', () => {
+        expect(normalizeConfig().allowedParentOrigins).toEqual([]);
+        expect(normalizeConfig({
+            allowedParentOrigins: [
+                'https://portal.example.com/',
+                'https://portal.example.com',
+                'https://test.example.com:8443',
+                'http://127.0.0.1:4173',
+                'http://portal.example.com',
+                'https://portal.example.com/path',
+                'https://user@portal.example.com',
+                '*',
+                'null'
+            ]
+        }).allowedParentOrigins).toEqual([
+            'https://portal.example.com',
+            'https://test.example.com:8443',
+            'http://127.0.0.1:4173'
+        ]);
+    });
+
     it('preserves existing custom buttons and adds its button once', () => {
         const host = window as unknown as JitsiHostWindow;
 

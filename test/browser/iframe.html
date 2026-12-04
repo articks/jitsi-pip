@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Jitsi Meet PiP — cross-origin smoke test</title>
+    <style>
+        :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #101827; color: #f8fafc; }
+        body { max-width: 940px; margin: 0 auto; padding: 24px; }
+        h1 { font-size: 24px; margin-top: 0; }
+        .actions, .layout { display: flex; flex-wrap: wrap; gap: 12px; }
+        .actions { margin: 10px 0; }
+        .details { min-width: 270px; flex: 1; }
+        .status { display: grid; grid-template-columns: minmax(100px, max-content) 1fr; gap: 5px 10px; }
+        dt { color: #a5b4fc; }
+        dd { margin: 0; overflow-wrap: anywhere; }
+        button { padding: 8px 12px; border: 0; border-radius: 6px; background: #2563eb; color: #fff; cursor: pointer; font: inherit; }
+        button:disabled { opacity: .45; cursor: default; }
+        iframe { display: block; border: 1px solid #475569; }
+        iframe[hidden], section[hidden] { display: none; }
+        #conference iframe { width: 100%; height: 190px; }
+        #preview-frame { width: 240px; height: 480px; border: 0; }
+    </style>
+    <script defer src="../../dist/jitsi-meet-pip-embed.min.js"></script>
+    <script defer src="iframe-host.js"></script>
+</head>
+<body>
+    <h1>Проверка PiP для Jitsi IFrame SDK</h1>
+    <div class="actions">
+        <button id="open" type="button" disabled>Открыть PiP со страницы SDK</button>
+        <button id="close" type="button" disabled>Закрыть PiP через адаптер</button>
+        <button id="close-window" type="button" disabled>Закрыть само окно PiP</button>
+        <button id="destroy" type="button" disabled>Отключить адаптер</button>
+    </div>
+    <section id="preview-tools" hidden aria-label="Управление тестовым предпросмотром">
+        <p>Тестовый предпросмотр заменяет окно PiP и позволяет имитировать событие Chrome. Видео передаётся по WebRTC.</p>
+        <div class="actions">
+            <button id="auto-open" type="button">Имитировать событие Chrome Auto PiP</button>
+            <button id="auto-return" type="button">Имитировать возврат на вкладку</button>
+            <button id="preview-share" type="button" disabled>Переключить тестовую демонстрацию</button>
+            <button id="preview-mic" type="button" disabled>Нажать микрофон в тестовом PiP</button>
+        </div>
+    </section>
+    <div class="layout">
+        <section class="details" aria-label="Диагностика SDK">
+            <dl class="status">
+                <dt>Origin страницы</dt><dd id="host-origin"></dd>
+                <dt>Origin конференции</dt><dd id="jitsi-origin"></dd>
+                <dt>Адаптер</dt><dd id="handshake">Загрузка</dd>
+                <dt>Окно PiP</dt><dd id="pip-status">Закрыто</dd>
+                <dt>Верхняя плитка</dt><dd id="featured">—</dd>
+                <dt>Нижние плитки</dt><dd id="tiles">—</dd>
+                <dt>Счётчики в окне</dt><dd id="counts">—</dd>
+                <dt>Видео с кадрами</dt><dd id="video-frames">0/0</dd>
+                <dt>Конференция</dt><dd id="call-state">Загрузка</dd>
+                <dt>Последнее действие</dt><dd id="last-action">—</dd>
+                <dt>Ошибка адаптера</dt><dd id="last-error">—</dd>
+            </dl>
+            <div id="conference"></div>
+        </section>
+        <iframe id="preview-frame" title="Тестовый предпросмотр PiP" hidden></iframe>
+    </div>
+</body>
+</html>

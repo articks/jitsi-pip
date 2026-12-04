@@ -1,0 +1,18 @@
+services:
+  web:
+    volumes:
+      - ${PIP_PROJECT_DIR}/test/jitsi/config/web/keys/cert.crt:/config/keys/cert.crt:ro
+      - ${PIP_PROJECT_DIR}/test/jitsi/config/web/keys/cert.key:/config/keys/cert.key:ro
+
+  sdk:
+    image: nginx:1.30.4-alpine
+    restart: "no"
+    ports:
+      - 127.0.0.1:18444:443
+    volumes:
+      - ${PIP_PROJECT_DIR}/test/jitsi/iframe-sdk/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ${PIP_PROJECT_DIR}/test/jitsi/iframe-sdk/index.html:/usr/share/nginx/html/index.html:ro
+      - ${PIP_PROJECT_DIR}/test/jitsi/iframe-sdk/sdk.js:/usr/share/nginx/html/sdk.js:ro
+      - ${PIP_PROJECT_DIR}/dist/jitsi-meet-pip-embed.min.js:/usr/share/nginx/html/jitsi-meet-pip-embed.min.js:ro
+      - ${PIP_PROJECT_DIR}/test/jitsi/config/web/keys/cert.crt:/etc/nginx/tls/cert.crt:ro
+      - ${PIP_PROJECT_DIR}/test/jitsi/config/web/keys/cert.key:/etc/nginx/tls/cert.key:ro

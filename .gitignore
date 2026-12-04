@@ -3,6 +3,8 @@ dist/*.js
 dist/*.map
 !dist/jitsi-meet-pip.js
 !dist/jitsi-meet-pip.min.js
+!dist/jitsi-meet-pip-embed.js
+!dist/jitsi-meet-pip-embed.min.js
 .DS_Store
 coverage/
 test/docker/.env

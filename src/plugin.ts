@@ -1,6 +1,9 @@
 import { BUTTON_ID, TOOLBAR_ICON } from './config';
+import { DocumentPiPView } from './document-pip-view';
+import type { DocumentPiPViewState } from './document-pip-view';
+import { IframePiPClient } from './iframe/client';
+import type { IframeStatus } from './iframe/protocol';
 import {
-    participantAvatar,
     participantInitials,
     participantName,
     selectActiveParticipantWithTrack,
@@ -8,7 +11,6 @@ import {
     selectParticipantsWithTracks,
     selectScreenShare
 } from './participants';
-import { DOCUMENT_PIP_STYLES, ICONS } from './styles';
 import type {
     BrowserPiPConfig,
     JitsiApi,
@@ -24,29 +26,12 @@ import type {
     SelectedParticipant,
     SelectedScreenShare
 } from './types';
+import { PLUGIN_VERSION } from './version';
 
-export const PLUGIN_VERSION = '1.2.14';
+export { PLUGIN_VERSION } from './version';
 
 export function isAutoPiPProtocolEligible(protocol: string): boolean {
     return protocol === 'https:' || protocol === 'file:';
-}
-
-interface TileElements {
-    avatar: HTMLDivElement;
-    avatarCircle: HTMLDivElement;
-    avatarImage?: HTMLImageElement;
-    avatarInitials?: string;
-    avatarUrl?: string;
-    attachedTrack?: JitsiTrack;
-    name: HTMLDivElement;
-    participantId: string;
-    root: HTMLDivElement;
-    video: HTMLVideoElement;
-}
-
-interface ParticipantCountElements {
-    conference: HTMLElement;
-    lobby: HTMLElement;
 }
 
 type ToolbarNotify = (key: string, preventExecution?: boolean) => unknown;
@@ -75,13 +60,9 @@ export class JitsiMeetPiPPlugin {
     private automatic = false;
     private connectDeadline = 0;
     private connectTimer?: number;
-    private controlButtons = new Map<string, HTMLButtonElement>();
     private destroyed = false;
-    private documentContent?: HTMLDivElement;
-    private documentGrid?: HTMLDivElement;
-    private documentParticipantCounts?: ParticipantCountElements;
+    private documentView?: DocumentPiPView;
     private documentWindow?: Window;
-    private featuredElements?: TileElements;
     private featuredParticipant?: SelectedParticipant;
     private fallbackAttachedTrack?: JitsiTrack;
     private fallbackCanvas?: HTMLCanvasElement;
@@ -97,6 +78,7 @@ export class JitsiMeetPiPPlugin {
     private autoPiPSuppressedByUser = false;
     private closingFallbackProgrammatically = false;
     private hiddenSinceLastAutoPiP = false;
+    private iframeBridge?: IframePiPClient;
     private localCaptureActive = false;
     private mediaSessionActions = new Set<string>();
     private pending = false;
@@ -107,7 +89,6 @@ export class JitsiMeetPiPPlugin {
     private store?: JitsiStore;
     private storeUnsubscribe?: () => void;
     private toolbarSyncing = false;
-    private tiles = new Map<string, TileElements>();
     private toast?: HTMLDivElement;
     private toastTimer?: number;
     private waitingForBody = false;
@@ -119,6 +100,10 @@ export class JitsiMeetPiPPlugin {
     };
 
     private readonly onVisibilityChange = () => {
+        if (this.iframeBridge) {
+            return;
+        }
+
         if (this.host.document.visibilityState !== 'visible') {
             if (this.config.autoOpen && !this.autoPiPSuppressedByUser) {
                 this.hiddenSinceLastAutoPiP = true;
@@ -165,6 +150,22 @@ export class JitsiMeetPiPPlugin {
             return;
         }
 
+        if (!this.isTopLevel() && this.host.parent === this.host.top
+                && this.config.allowedParentOrigins?.length && typeof this.host.RTCPeerConnection === 'function') {
+            this.iframeBridge = new IframePiPClient(this.host, this.config, {
+                getStatus: () => this.getIframeStatus(),
+                getViewState: () => this.getDocumentViewState(),
+                runControl: action => {
+                    switch (action) {
+                    case 'toggleAudio': this.toggleAudio(); break;
+                    case 'toggleVideo': this.toggleVideo(); break;
+                    case 'hangup': this.hangup(); break;
+                    }
+                },
+                showError: message => this.showMessage(message)
+            });
+        }
+
         this.host.document.addEventListener('visibilitychange', this.onVisibilityChange);
         this.installMediaSessionHandlers();
         this.connectDeadline = Date.now() + CONNECT_TIMEOUT_MS;
@@ -187,6 +188,7 @@ export class JitsiMeetPiPPlugin {
 
     close(): Promise<void> {
         this.pending = false;
+        this.iframeBridge?.close();
 
         if (this.documentWindow) {
             const pipWindow = this.documentWindow;
@@ -230,6 +232,7 @@ export class JitsiMeetPiPPlugin {
 
         this.destroyed = true;
         void this.close();
+        this.iframeBridge?.destroy();
 
         if (this.connectTimer !== undefined) {
             this.host.clearTimeout(this.connectTimer);
@@ -296,14 +299,14 @@ export class JitsiMeetPiPPlugin {
                 secureContext: this.host.isSecureContext === true,
                 suppressedByUser: this.autoPiPSuppressedByUser
             },
-            automatic: this.automatic,
+            automatic: this.iframeBridge?.automatic || this.automatic,
             destroyed: this.destroyed,
             mode: this.getSupportedMode(),
-            open: Boolean(this.documentWindow
+            open: Boolean(this.iframeBridge?.open || this.documentWindow
                 || (this.fallbackVideo && documentWithPiP.pictureInPictureElement === this.fallbackVideo)),
             participantCounts: { ...this.participantCounts },
             participants: this.selected.map(({ participant }) => participant.id),
-            pending: this.pending,
+            pending: this.iframeBridge?.pending || this.pending,
             screenShare: this.screenShare
                 ? {
                     id: this.screenShare.id,
@@ -365,6 +368,12 @@ export class JitsiMeetPiPPlugin {
     }
 
     private installMediaSessionHandlers(): void {
+        // A service registered in the player frame can take priority over
+        // the top-level Media Session and prevent Chromium from sending Auto PiP.
+        if (this.iframeBridge) {
+            return;
+        }
+
         const mediaSession = this.host.navigator.mediaSession as PiPMediaSession;
 
         if (!mediaSession?.setActionHandler) {
@@ -415,6 +424,10 @@ export class JitsiMeetPiPPlugin {
     }
 
     private cleanupMediaSessionHandlers(): void {
+        if (this.iframeBridge) {
+            return;
+        }
+
         const mediaSession = this.host.navigator.mediaSession as PiPMediaSession;
 
         if (!mediaSession?.setActionHandler) {
@@ -489,6 +502,10 @@ export class JitsiMeetPiPPlugin {
             return Promise.resolve(false);
         }
 
+        if (this.iframeBridge?.connected) {
+            return this.iframeBridge.requestOpen();
+        }
+
         const canUseDocumentPiP = this.isTopLevel()
             && typeof this.host.documentPictureInPicture?.requestWindow === 'function';
 
@@ -545,9 +562,7 @@ export class JitsiMeetPiPPlugin {
             this.automatic = this.pendingAutomatic;
             this.documentWindow = pipWindow;
             this.setupDocumentWindow(pipWindow);
-            this.updateDocumentFeatured();
-            this.updateDocumentParticipants();
-            this.updateControlState();
+            this.documentView?.update(this.getDocumentViewState());
 
             pipWindow.addEventListener('pagehide', () => {
                 if (this.documentWindow === pipWindow) {
@@ -610,115 +625,20 @@ export class JitsiMeetPiPPlugin {
     private setupDocumentWindow(pipWindow: Window): void {
         const document = pipWindow.document;
 
-        document.title = this.config.windowTitle;
         document.documentElement.lang = this.host.document.documentElement.lang || 'ru';
-        document.body.replaceChildren();
-
-        const style = document.createElement('style');
-
-        style.textContent = DOCUMENT_PIP_STYLES;
-        document.head.appendChild(style);
-
-        const root = document.createElement('div');
-        const content = document.createElement('div');
-        const featuredRoot = document.createElement('div');
-        const featuredVideo = document.createElement('video');
-        const featuredAvatar = document.createElement('div');
-        const featuredAvatarCircle = document.createElement('div');
-        const featuredLabel = document.createElement('div');
-        const grid = document.createElement('div');
-        const controls = document.createElement('div');
-        const participantCounts = document.createElement('div');
-        const conferenceCount = document.createElement('strong');
-        const lobbyCount = document.createElement('strong');
-
-        root.className = 'jmp-root';
-        content.className = 'jmp-content has-screen-share';
-        featuredRoot.className = 'jmp-screen-share is-empty';
-        featuredVideo.className = 'jmp-screen-share-video';
-        featuredVideo.autoplay = true;
-        featuredVideo.hidden = true;
-        featuredVideo.muted = true;
-        featuredVideo.playsInline = true;
-        featuredAvatar.className = 'jmp-avatar jmp-featured-avatar';
-        featuredAvatar.hidden = true;
-        featuredAvatarCircle.className = 'jmp-avatar-circle';
-        featuredLabel.className = 'jmp-screen-share-label';
-        featuredLabel.innerHTML = ICONS.participantPlaceholder;
-        featuredRoot.setAttribute('aria-label', this.config.noActiveSpeakerLabel);
-        grid.className = 'jmp-grid';
-        controls.className = 'jmp-controls';
-        participantCounts.className = 'jmp-participant-counts';
-        participantCounts.setAttribute('aria-live', 'polite');
-        participantCounts.append(
-            `${this.config.participantsLabel}: `,
-            conferenceCount,
-            ` · ${this.config.lobbyLabel}: `,
-            lobbyCount
-        );
-
-        controls.append(
-            this.createControl(document, 'audio', this.config.microphoneLabel, ICONS.microphone, () => this.toggleAudio()),
-            this.createControl(document, 'video', this.config.cameraLabel, ICONS.camera, () => this.toggleVideo()),
-            this.createControl(document, 'return', this.config.returnToConferenceLabel, ICONS.return, () => {
+        this.documentView = new DocumentPiPView(document, this.config, {
+            hangup: () => this.hangup(),
+            returnToConference: () => {
                 try {
                     this.host.focus();
                 } catch {
                     // Browser may deny focusing the opener.
                 }
                 void this.close();
-            }),
-            this.createControl(
-                document,
-                'hangup',
-                this.config.hangupLabel,
-                ICONS.hangup,
-                () => this.hangup(),
-                true
-            )
-        );
-
-        featuredAvatar.append(featuredAvatarCircle);
-        featuredRoot.append(featuredAvatar, featuredVideo, featuredLabel);
-        content.append(featuredRoot, grid);
-        root.append(content, controls, participantCounts);
-        document.body.append(root);
-        this.documentContent = content;
-        this.documentGrid = grid;
-        this.documentParticipantCounts = {
-            conference: conferenceCount,
-            lobby: lobbyCount
-        };
-        this.featuredElements = {
-            avatar: featuredAvatar,
-            avatarCircle: featuredAvatarCircle,
-            name: featuredLabel,
-            participantId: '',
-            root: featuredRoot,
-            video: featuredVideo
-        };
-        this.updateParticipantCountSummary();
-    }
-
-    private createControl(
-            document: Document,
-            action: string,
-            label: string,
-            icon: string,
-            handler: () => void,
-            danger = false
-    ): HTMLButtonElement {
-        const button = document.createElement('button');
-
-        button.type = 'button';
-        button.className = `jmp-control${danger ? ' is-danger' : ''}`;
-        button.title = label;
-        button.setAttribute('aria-label', label);
-        button.innerHTML = icon;
-        button.addEventListener('click', handler);
-        this.controlButtons.set(action, button);
-
-        return button;
+            },
+            toggleAudio: () => this.toggleAudio(),
+            toggleVideo: () => this.toggleVideo()
+        }, (message, error) => this.log('warn', message, error));
     }
 
     private handleStoreChange(): void {
@@ -744,10 +664,8 @@ export class JitsiMeetPiPPlugin {
                 this.featuredParticipant ? [ this.featuredParticipant.participant.id ] : []
             );
             this.updateFallbackVideo();
-            this.updateDocumentFeatured();
-            this.updateDocumentParticipants();
-            this.updateParticipantCountSummary();
-            this.updateControlState();
+            this.documentView?.update(this.getDocumentViewState());
+            this.iframeBridge?.update();
         } catch (error) {
             this.log('warn', 'Unable to process Jitsi state update', error);
         }
@@ -777,7 +695,9 @@ export class JitsiMeetPiPPlugin {
 
             const mediaTrack = jitsiTrack.getTrack?.();
 
-            if (mediaTrack?.readyState === 'ended') {
+            if (mediaTrack?.readyState === 'ended' || (this.iframeBridge
+                    && (mediaTrack?.readyState !== 'live'
+                        || [ 'desktop', 'screen' ].includes(trackState.videoType ?? jitsiTrack.getVideoType?.() ?? '')))) {
                 continue;
             }
 
@@ -798,7 +718,25 @@ export class JitsiMeetPiPPlugin {
         return this.getLocalCaptureState().captureActive;
     }
 
+    private getIframeStatus(): IframeStatus {
+        const joined = Boolean(this.store && this.host.APP?.conference?.isJoined?.());
+        const capture = joined ? this.getLocalCaptureState()
+            : { audioActive: false, captureActive: false, videoActive: false };
+
+        return {
+            ...capture,
+            autoOpen: this.config.autoOpen,
+            closeAutoOnReturn: this.config.closeAutoOnReturn,
+            joined
+        };
+    }
+
     private syncMediaSessionCaptureState(): void {
+        if (this.iframeBridge) {
+            this.localCaptureActive = this.getLocalCaptureState().captureActive;
+            return;
+        }
+
         const mediaSession = this.host.navigator.mediaSession as PiPMediaSession;
 
         if (!mediaSession) {
@@ -875,255 +813,21 @@ export class JitsiMeetPiPPlugin {
         }
     }
 
-    private updateDocumentParticipants(): void {
-        const grid = this.documentGrid;
-
-        if (!grid || !this.documentWindow) {
-            return;
-        }
-
-        const selectedIds = new Set(this.selected.map(({ participant }) => participant.id));
-
-        for (const [ id, tile ] of this.tiles) {
-            if (!selectedIds.has(id)) {
-                this.detachTileTrack(tile);
-                tile.root.remove();
-                this.tiles.delete(id);
-            }
-        }
-
-        grid.querySelectorAll('.jmp-placeholder, .jmp-empty').forEach(element => element.remove());
-
-        for (const item of this.selected) {
-            let tile = this.tiles.get(item.participant.id);
-
-            if (!tile) {
-                tile = this.createTile(this.documentWindow.document, item.participant);
-                this.tiles.set(item.participant.id, tile);
-            }
-
-            this.updateTile(tile, item);
-            const expectedAtPosition = grid.children.item(this.selected.indexOf(item));
-
-            if (expectedAtPosition !== tile.root) {
-                grid.insertBefore(tile.root, expectedAtPosition);
-            }
-        }
-
-        const visibleCount = this.selected.length > 2 ? 4 : 2;
-        const placeholderCount = visibleCount - this.selected.length;
-
-        for (let index = 0; index < placeholderCount; index += 1) {
-            grid.appendChild(this.createParticipantPlaceholder(this.documentWindow.document));
-        }
-
-        grid.dataset.count = String(visibleCount);
-    }
-
-    private createParticipantPlaceholder(document: Document): HTMLDivElement {
-        const root = document.createElement('div');
-        const icon = document.createElement('div');
-
-        root.className = 'jmp-tile jmp-placeholder';
-        root.setAttribute('aria-label', this.config.waitingParticipantLabel);
-        icon.className = 'jmp-placeholder-icon';
-        icon.innerHTML = ICONS.participantPlaceholder;
-        root.append(icon);
-
-        return root;
-    }
-
-    private updateDocumentFeatured(): void {
-        const elements = this.featuredElements;
-        const content = this.documentContent;
-
-        if (!elements || !content) {
-            return;
-        }
-
-        const screenShare = this.screenShare;
-        const participant = this.featuredParticipant;
-
-        content.classList.add('has-screen-share');
-        elements.root.hidden = false;
-
-        if (screenShare) {
-            elements.participantId = screenShare.id;
-            elements.root.classList.remove('is-empty', 'is-speaker');
-            elements.root.classList.add('is-screen-share');
-            elements.root.setAttribute('aria-label', screenShare.label);
-            elements.name.textContent = screenShare.label;
-            elements.name.title = screenShare.label;
-            elements.avatar.hidden = true;
-
-            if (elements.attachedTrack !== screenShare.track) {
-                this.detachTileTrack(elements);
-
-                try {
-                    screenShare.track.attach(elements.video);
-                    elements.attachedTrack = screenShare.track;
-                    this.playVideo(elements.video);
-                } catch (error) {
-                    this.log('warn', `Unable to attach screen share track ${screenShare.id}`, error);
-                }
-            }
-
-            elements.video.hidden = !elements.attachedTrack;
-            return;
-        }
-
-        if (participant) {
-            const name = participantName(participant.participant, this.config.participantLabel);
-
-            elements.participantId = participant.participant.id;
-            elements.root.classList.remove('is-empty', 'is-screen-share');
-            elements.root.classList.add('is-speaker');
-            elements.root.setAttribute('aria-label', name);
-            this.updateTile(elements, participant);
-            return;
-        }
-
-        this.detachTileTrack(elements);
-        elements.participantId = '';
-        elements.root.classList.remove('is-screen-share', 'is-speaker');
-        elements.root.classList.add('is-empty');
-        elements.root.setAttribute('aria-label', this.config.noActiveSpeakerLabel);
-        elements.video.hidden = true;
-        elements.avatar.hidden = true;
-        elements.name.innerHTML = ICONS.participantPlaceholder;
-        elements.name.removeAttribute('title');
-    }
-
-    private createTile(document: Document, participant: JitsiParticipant): TileElements {
-        const root = document.createElement('div');
-        const video = document.createElement('video');
-        const avatar = document.createElement('div');
-        const avatarCircle = document.createElement('div');
-        const name = document.createElement('div');
-
-        root.className = 'jmp-tile';
-        root.classList.toggle('is-local', Boolean(participant.local));
-        video.className = 'jmp-video';
-        video.autoplay = true;
-        video.muted = true;
-        video.playsInline = true;
-        avatar.className = 'jmp-avatar';
-        avatarCircle.className = 'jmp-avatar-circle';
-        name.className = 'jmp-name';
-
-        avatar.appendChild(avatarCircle);
-        root.append(avatar, video, name);
-
+    private getDocumentViewState(): DocumentPiPViewState {
         return {
-            avatar,
-            avatarCircle,
-            name,
-            participantId: participant.id,
-            root,
-            video
+            ...this.getMutedState(),
+            featuredParticipant: this.featuredParticipant,
+            participantCounts: this.participantCounts,
+            participants: this.selected,
+            screenShare: this.screenShare
         };
     }
 
-    private updateTile(tile: TileElements, item: SelectedParticipant): void {
-        const { participant, track } = item;
-        const name = participantName(participant, this.config.participantLabel);
-
-        tile.name.textContent = name;
-        tile.name.title = name;
-
-        if (tile.attachedTrack !== track) {
-            this.detachTileTrack(tile);
-
-            if (track) {
-                try {
-                    track.attach(tile.video);
-                    tile.attachedTrack = track;
-                    this.playVideo(tile.video);
-                } catch (error) {
-                    this.log('warn', `Unable to attach track for ${participant.id}`, error);
-                }
-            }
-        }
-
-        const hasVideo = Boolean(tile.attachedTrack);
-
-        tile.video.hidden = !hasVideo;
-        tile.avatar.hidden = hasVideo;
-
-        if (!hasVideo) {
-            this.renderTileAvatar(tile, participant);
-        }
-    }
-
-    private renderTileAvatar(tile: TileElements, participant: JitsiParticipant): void {
-        const url = participantAvatar(participant);
-        const initials = participantInitials(participant, this.config.participantLabel);
-
-        if (tile.avatarUrl === url && tile.avatarInitials === initials) {
-            return;
-        }
-
-        tile.avatarCircle.replaceChildren();
-        tile.avatarImage = undefined;
-        tile.avatarInitials = initials;
-        tile.avatarUrl = url;
-        tile.avatarCircle.textContent = initials;
-
-        if (!url) {
-            return;
-        }
-
-        const image = tile.root.ownerDocument.createElement('img');
-
-        image.alt = '';
-        image.src = url;
-        image.addEventListener('load', () => {
-            if (tile.avatarUrl === url && tile.avatarInitials === initials) {
-                tile.avatarCircle.replaceChildren(image);
-                tile.avatarImage = image;
-            }
-        }, { once: true });
-        image.addEventListener('error', () => image.remove(), { once: true });
-    }
-
-    private detachTileTrack(tile: TileElements): void {
-        if (tile.attachedTrack) {
-            try {
-                tile.attachedTrack.detach?.(tile.video);
-            } catch (error) {
-                this.log('warn', `Unable to detach track for ${tile.participantId}`, error);
-            }
-            tile.attachedTrack = undefined;
-        }
-        tile.video.srcObject = null;
-    }
-
     private cleanupDocumentWindow(): void {
-        if (this.featuredElements) {
-            this.detachTileTrack(this.featuredElements);
-        }
-        for (const tile of this.tiles.values()) {
-            this.detachTileTrack(tile);
-        }
-        this.tiles.clear();
-        this.controlButtons.clear();
-        this.documentContent = undefined;
-        this.documentGrid = undefined;
-        this.documentParticipantCounts = undefined;
+        this.documentView?.destroy();
+        this.documentView = undefined;
         this.documentWindow = undefined;
-        this.featuredElements = undefined;
         this.automatic = false;
-    }
-
-    private updateParticipantCountSummary(): void {
-        const elements = this.documentParticipantCounts;
-
-        if (!elements) {
-            return;
-        }
-
-        elements.conference.textContent = String(this.participantCounts.conference);
-        elements.lobby.textContent = String(this.participantCounts.lobby);
     }
 
     private ensureFallbackVideo(): void {
@@ -1300,35 +1004,22 @@ export class JitsiMeetPiPPlugin {
         streamTrack?.requestFrame?.();
     }
 
-    private updateControlState(): void {
+    private getMutedState(): { audioMuted: boolean; videoMuted: boolean; } {
         const conference = this.host.APP?.conference;
-        const audioMuted = conference?.isLocalAudioMuted?.() ?? false;
-        const videoMuted = conference?.isLocalVideoMuted?.() ?? false;
 
-        this.setControlMuted('audio', audioMuted, audioMuted
-            ? this.config.enableMicrophoneLabel
-            : this.config.disableMicrophoneLabel);
-        this.setControlMuted('video', videoMuted, videoMuted
-            ? this.config.enableCameraLabel
-            : this.config.disableCameraLabel);
+        return {
+            audioMuted: conference?.isLocalAudioMuted?.() ?? false,
+            videoMuted: conference?.isLocalVideoMuted?.() ?? false
+        };
     }
 
-    private setControlMuted(action: string, muted: boolean, label: string): void {
-        const button = this.controlButtons.get(action);
+    private updateControlState(): void {
+        if (this.documentView) {
+            const { audioMuted, videoMuted } = this.getMutedState();
 
-        if (!button) {
-            return;
+            this.documentView.updateControls(audioMuted, videoMuted);
         }
-
-        button.classList.toggle('is-muted', muted);
-        if (action === 'audio') {
-            button.innerHTML = muted ? ICONS.microphoneMuted : ICONS.microphone;
-        } else if (action === 'video') {
-            button.innerHTML = muted ? ICONS.cameraMuted : ICONS.camera;
-        }
-        button.setAttribute('aria-pressed', String(muted));
-        button.setAttribute('aria-label', label);
-        button.title = label;
+        this.iframeBridge?.update();
     }
 
     private toggleAudio(): void {
@@ -1377,7 +1068,8 @@ export class JitsiMeetPiPPlugin {
     }
 
     private getSupportedMode(): PiPMode {
-        if (this.isTopLevel() && typeof this.host.documentPictureInPicture?.requestWindow === 'function') {
+        if (this.iframeBridge?.connected
+                || (this.isTopLevel() && typeof this.host.documentPictureInPicture?.requestWindow === 'function')) {
             return 'document';
         }
 

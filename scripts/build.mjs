@@ -16,37 +16,37 @@ const legalBanner = [
     .join('\n');
 const debug = process.argv.includes('--debug');
 const distDirectory = resolve(projectRoot, 'dist');
-const outputs = debug
-    ? [ { filename: 'jitsi-meet-pip.js', minify: false, sourcemap: true } ]
-    : [
-        { filename: 'jitsi-meet-pip.js', minify: false, sourcemap: false },
-        { filename: 'jitsi-meet-pip.min.js', minify: true, sourcemap: false }
-    ];
+const entries = [
+    { entry: 'src/index.ts', name: 'jitsi-meet-pip' },
+    { entry: 'src/iframe/index.ts', name: 'jitsi-meet-pip-embed' }
+];
 
 await mkdir(distDirectory, { recursive: true });
 
-if (!debug) {
-    await rm(resolve(distDirectory, 'jitsi-meet-pip.js.map'), { force: true });
-}
+for (const { entry, name } of entries) {
+    if (!debug) {
+        await rm(resolve(distDirectory, `${name}.js.map`), { force: true });
+    }
 
-for (const output of outputs) {
-    const outfile = resolve(distDirectory, output.filename);
+    for (const minify of debug ? [ false ] : [ false, true ]) {
+        const outfile = resolve(distDirectory, `${name}${minify ? '.min' : ''}.js`);
 
-    await build({
-        banner: {
-            js: `/*!\n${legalBanner}\n */`
-        },
-        bundle: true,
-        entryPoints: [ resolve(projectRoot, 'src/index.ts') ],
-        format: 'iife',
-        legalComments: 'none',
-        minify: output.minify,
-        outfile,
-        platform: 'browser',
-        sourcemap: output.sourcemap,
-        target: [ 'chrome120', 'edge120', 'firefox115', 'safari16' ],
-        treeShaking: true
-    });
+        await build({
+            banner: {
+                js: `/*!\n${legalBanner}\n */`
+            },
+            bundle: true,
+            entryPoints: [ resolve(projectRoot, entry) ],
+            format: 'iife',
+            legalComments: 'none',
+            minify,
+            outfile,
+            platform: 'browser',
+            sourcemap: debug,
+            target: [ 'chrome120', 'edge120', 'firefox115', 'safari16' ],
+            treeShaking: true
+        });
 
-    console.log(`Built ${outfile}`);
+        console.log(`Built ${outfile}`);
+    }
 }

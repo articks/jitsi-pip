@@ -9,7 +9,10 @@
 - The button is first added to the global `config.customToolbarButtons` array and later synchronized with `features/base/config` through `OVERWRITE_CONFIG`. Jitsi loads `config.js` asynchronously and can replace the global object after a standalone script has executed. Existing custom buttons are retained.
 - The plugin wraps `APP.API.notifyToolbarButtonClicked` and always invokes the original method.
 - Source code is divided into small TypeScript modules, while esbuild produces one IIFE per distribution variant.
-- A regular build produces a readable `dist/jitsi-meet-pip.js` and a minified `dist/jitsi-meet-pip.min.js`. Both contain the same code, public API, and embedded MIT notice.
+- A regular build produces readable and minified variants of the main plugin and the optional IFrame SDK adapter. Each file embeds the MIT notice.
+- Both Document PiP modes use the same renderer. The original Jitsi tab supplies its selected tracks directly, and the IFrame SDK adapter supplies tracks received from the meeting iframe.
+- The iframe mode starts after a handshake between a configured parent origin and the exact frame returned by `api.getIFrame()`. The standalone page and the Video PiP fallback are selected by browser capabilities and handshake state.
+- The bridge sends metadata, controls and WebRTC signaling over `postMessage`. A separate video-only WebRTC connection with no external ICE servers exists while PiP is open. It carries the selected tracks, leaving the conference and its audio in the iframe.
 
 ## Participants and media
 
@@ -47,7 +50,7 @@
 - Protocol eligibility is checked separately. Chromium rejects Auto PiP on every `http://` origin, including loopback, before invoking Media Session, so the plugin explicitly requires HTTPS instead of suggesting another permission request.
 - Automatically opened PiP closes when the user returns to Jitsi; manually opened PiP remains open.
 - Manually closing an automatically opened window suppresses subsequent Auto PiP for the current conference instance. Programmatic close-on-return is not treated as a refusal, and manual opening remains available.
-- Document PiP does not run in an iframe. The plugin reports the limitation without attempting to bypass browser security.
+- In IFrame SDK mode the top-level page owns the Document PiP window and the Media Session handler. It requests the window immediately on the browser callback or user action. Visibility changes close the automatic window when the user returns.
 
 ## Security and operations
 
@@ -57,7 +60,7 @@
 
 ## License
 
-- Source code, documentation, and both standalone bundles are licensed under the MIT License. The copyright holder is `Dmitry Karasev <articks@gmail.com>`.
+- Source code, documentation, and distribution bundles are licensed under the MIT License. The copyright holder is `Dmitry Karasev <articks@gmail.com>`.
 - Copies and substantial portions must retain `Copyright (c) 2026 Dmitry Karasev <articks@gmail.com>` and the MIT License text.
 - The build script embeds the complete `LICENSE` text in a legal comment in every distribution bundle.
 - The plugin does not redistribute Jitsi Meet and is not presented as an official Jitsi component.

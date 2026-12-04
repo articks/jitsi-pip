@@ -1,5 +1,5 @@
 /*!
- * Jitsi Meet Browser PiP v1.2.14
+ * Jitsi Meet Browser PiP v1.3.0
  * https://github.com/articks/jitsi-pip
  *
  * MIT License
@@ -26,10 +26,149 @@
  */
 "use strict";
 (() => {
+  // src/iframe/protocol.ts
+  var BRIDGE_CHANNEL = "jitsi-browser-pip";
+  var PROTOCOL_VERSION = 1;
+  var MAX_LABEL_LENGTH = 1024;
+  var MAX_AVATAR_LENGTH = 32768;
+  function exactWebOrigin(value) {
+    if (typeof value !== "string") {
+      return void 0;
+    }
+    try {
+      const url = new URL(value);
+      const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+      if ((url.protocol === "https:" || url.protocol === "http:" && loopback) && !url.username && !url.password && url.pathname === "/" && !url.search && !url.hash) {
+        return url.origin;
+      }
+    } catch {
+    }
+  }
+  function avatarUrlForEmbed(value, base) {
+    if (!value || value.length > MAX_AVATAR_LENGTH) {
+      return void 0;
+    }
+    if (/^data:image\/(?:png|jpeg|gif|webp);base64,[a-z0-9+/=]+$/iu.test(value)) {
+      return value;
+    }
+    try {
+      const url = new URL(value, base);
+      if ((url.protocol === "https:" || url.protocol === "http:") && !url.username && !url.password) {
+        return url.href;
+      }
+    } catch {
+    }
+  }
+  function sendIframeMessage(target, targetOrigin, message) {
+    target.postMessage({ ...message, channel: BRIDGE_CHANNEL, protocol: PROTOCOL_VERSION }, targetOrigin);
+  }
+  function isRecord(value) {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+  }
+  function isString(value, limit = MAX_LABEL_LENGTH) {
+    return typeof value === "string" && value.length <= limit;
+  }
+  function isId(value) {
+    return isString(value, 128) && value.length > 0;
+  }
+  function isCount(value) {
+    return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+  }
+  function isStatus(value) {
+    return isRecord(value) && [
+      "audioActive",
+      "autoOpen",
+      "captureActive",
+      "closeAutoOnReturn",
+      "joined",
+      "videoActive"
+    ].every((key) => typeof value[key] === "boolean");
+  }
+  function isTile(value) {
+    return isRecord(value) && isId(value.id) && isString(value.name) && typeof value.local === "boolean" && typeof value.hasVideo === "boolean" && (value.avatarURL === void 0 || isString(value.avatarURL, MAX_AVATAR_LENGTH));
+  }
+  function isScreenShare(value) {
+    return isRecord(value) && isId(value.id) && isString(value.label) && typeof value.local === "boolean" && typeof value.hasVideo === "boolean";
+  }
+  function isParticipantSlot(value) {
+    return isRecord(value) && typeof value.slot === "number" && Number.isInteger(value.slot) && value.slot >= 1 && value.slot <= 4 && isTile(value);
+  }
+  function isSnapshot(value) {
+    return isRecord(value) && typeof value.audioMuted === "boolean" && typeof value.videoMuted === "boolean" && isRecord(value.participantCounts) && isCount(value.participantCounts.conference) && isCount(value.participantCounts.lobby) && (value.featured === void 0 || isTile(value.featured) && !value.featured.local) && (value.screenShare === void 0 || isScreenShare(value.screenShare)) && Array.isArray(value.participants) && value.participants.length <= 4 && value.participants.every(isParticipantSlot) && new Set(value.participants.map((tile) => tile.slot)).size === value.participants.length;
+  }
+  function isSignal(value) {
+    if (!isRecord(value)) {
+      return false;
+    }
+    if (value.type === "offer" || value.type === "answer") {
+      return isString(value.sdp, 131072);
+    }
+    const candidate = value.candidate;
+    return value.type === "candidate" && isRecord(candidate) && isString(candidate.candidate, 8192) && (candidate.sdpMid == null || isString(candidate.sdpMid, 128)) && (candidate.sdpMLineIndex == null || isCount(candidate.sdpMLineIndex)) && (candidate.usernameFragment == null || isString(candidate.usernameFragment, 128));
+  }
+  function readIframeMessage(raw) {
+    if (!isRecord(raw) || raw.channel !== BRIDGE_CHANNEL || raw.protocol !== PROTOCOL_VERSION) {
+      return void 0;
+    }
+    if (raw.type === "available") {
+      return { type: "available" };
+    }
+    if (!isId(raw.connection)) {
+      return void 0;
+    }
+    const connection = raw.connection;
+    const type = raw.type;
+    switch (type) {
+      case "hello":
+      case "detach":
+      case "request-open":
+      case "request-close":
+        return { connection, type };
+      case "open-failed":
+        return isString(raw.error) ? { connection, error: raw.error, type } : void 0;
+      case "status":
+        if (isStatus(raw.status) && isRecord(raw.labels) && isString(raw.lang, 32)) {
+          const labels = Object.entries(raw.labels);
+          if (labels.length <= 32 && labels.every(([key, value]) => isString(key, 64) && isString(value))) {
+            return {
+              connection,
+              labels: Object.fromEntries(labels),
+              lang: raw.lang,
+              status: raw.status,
+              type
+            };
+          }
+        }
+        return void 0;
+    }
+    if (!isId(raw.windowId)) {
+      return void 0;
+    }
+    const windowId = raw.windowId;
+    switch (type) {
+      case "opened":
+        return typeof raw.automatic === "boolean" ? { automatic: raw.automatic, connection, type, windowId } : void 0;
+      case "closed":
+        return { connection, type, windowId };
+      case "control":
+        if (raw.action === "toggleAudio" || raw.action === "toggleVideo" || raw.action === "hangup") {
+          return { action: raw.action, connection, type, windowId };
+        }
+        return void 0;
+      case "media-error":
+        return isString(raw.error) ? { connection, error: raw.error, type, windowId } : void 0;
+      case "signal":
+        return isSignal(raw.signal) ? { connection, signal: raw.signal, type, windowId } : void 0;
+      case "snapshot":
+        return isSnapshot(raw.snapshot) ? { connection, snapshot: raw.snapshot, type, windowId } : void 0;
+    }
+  }
+
   // src/config.ts
   var BUTTON_ID = "browser-pip";
   var TOOLBAR_ICON = "data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22white%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Crect x=%223%22 y=%224%22 width=%2218%22 height=%2216%22 rx=%222%22/%3E%3Crect x=%2212%22 y=%2211%22 width=%227%22 height=%226%22 rx=%221%22 fill=%22white%22 stroke=%22white%22/%3E%3C/svg%3E";
   var DEFAULT_CONFIG = {
+    allowedParentOrigins: [],
     autoOpen: true,
     buttonText: "\u041A\u0430\u0440\u0442\u0438\u043D\u043A\u0430 \u0432 \u043A\u0430\u0440\u0442\u0438\u043D\u043A\u0435",
     cameraLabel: "\u041A\u0430\u043C\u0435\u0440\u0430",
@@ -65,8 +204,12 @@
     }
     return Math.min(4, Math.max(1, Math.trunc(parsed)));
   }
+  function normalizeParentOrigins(value) {
+    return Array.isArray(value) ? [...new Set(value.map(exactWebOrigin).filter((origin) => origin !== void 0))] : [];
+  }
   function normalizeConfig(config) {
     return {
+      allowedParentOrigins: normalizeParentOrigins(config?.allowedParentOrigins),
       autoOpen: config?.autoOpen ?? DEFAULT_CONFIG.autoOpen,
       buttonText: normalizeLabel(config?.buttonText, DEFAULT_CONFIG.buttonText),
       cameraLabel: normalizeLabel(config?.cameraLabel, DEFAULT_CONFIG.cameraLabel),
@@ -348,8 +491,741 @@ body { background: #111827; }
     return: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7l-5 5 5 5M4 12h10a6 6 0 0 1 6 6"/></svg>'
   };
 
+  // src/document-pip-view.ts
+  var DocumentPiPView = class {
+    constructor(document, config, actions, log = () => void 0, restrictAvatarRequests = false) {
+      this.document = document;
+      this.config = config;
+      this.log = log;
+      this.restrictAvatarRequests = restrictAvatarRequests;
+      document.title = config.windowTitle;
+      document.documentElement.lang ||= "ru";
+      document.body.replaceChildren();
+      this.style = document.createElement("style");
+      this.style.textContent = DOCUMENT_PIP_STYLES;
+      document.head.appendChild(this.style);
+      this.root = document.createElement("div");
+      this.grid = document.createElement("div");
+      this.featured = this.createTile("", "jmp-screen-share is-empty", "jmp-screen-share-video", "jmp-screen-share-label");
+      this.conferenceCount = document.createElement("strong");
+      this.lobbyCount = document.createElement("strong");
+      const content = document.createElement("div");
+      const controls = document.createElement("div");
+      const participantCounts = document.createElement("div");
+      this.root.className = "jmp-root";
+      this.grid.className = "jmp-grid";
+      this.featured.avatar.classList.add("jmp-featured-avatar");
+      this.showEmptyFeaturedTile();
+      content.className = "jmp-content has-screen-share";
+      controls.className = "jmp-controls";
+      participantCounts.className = "jmp-participant-counts";
+      participantCounts.setAttribute("aria-live", "polite");
+      participantCounts.append(
+        `${config.participantsLabel}: `,
+        this.conferenceCount,
+        ` \xB7 ${config.lobbyLabel}: `,
+        this.lobbyCount
+      );
+      this.audioButton = this.createControl(config.microphoneLabel, ICONS.microphone, () => actions.toggleAudio());
+      this.videoButton = this.createControl(config.cameraLabel, ICONS.camera, () => actions.toggleVideo());
+      this.controls = [
+        this.audioButton,
+        this.videoButton,
+        this.createControl(config.returnToConferenceLabel, ICONS.return, () => actions.returnToConference()),
+        this.createControl(config.hangupLabel, ICONS.hangup, () => actions.hangup(), true)
+      ];
+      controls.append(...this.controls);
+      content.append(this.featured.root, this.grid);
+      this.root.append(content, controls, participantCounts);
+      document.body.append(this.root);
+    }
+    audioButton;
+    conferenceCount;
+    controls;
+    destroyed = false;
+    featured;
+    grid;
+    lobbyCount;
+    root;
+    style;
+    tiles = /* @__PURE__ */ new Map();
+    videoButton;
+    update(state) {
+      if (this.destroyed) {
+        return;
+      }
+      this.updateFeatured(state.screenShare, state.featuredParticipant);
+      this.updateParticipants(state.participants);
+      this.conferenceCount.textContent = String(state.participantCounts.conference);
+      this.lobbyCount.textContent = String(state.participantCounts.lobby);
+      this.updateControls(state.audioMuted, state.videoMuted);
+    }
+    updateControls(audioMuted, videoMuted) {
+      if (this.destroyed) {
+        return;
+      }
+      this.setControlMuted(
+        this.audioButton,
+        audioMuted,
+        audioMuted ? this.config.enableMicrophoneLabel : this.config.disableMicrophoneLabel,
+        audioMuted ? ICONS.microphoneMuted : ICONS.microphone
+      );
+      this.setControlMuted(
+        this.videoButton,
+        videoMuted,
+        videoMuted ? this.config.enableCameraLabel : this.config.disableCameraLabel,
+        videoMuted ? ICONS.cameraMuted : ICONS.camera
+      );
+    }
+    destroy() {
+      if (this.destroyed) {
+        return;
+      }
+      this.destroyed = true;
+      this.detachTileTrack(this.featured);
+      for (const tile of this.tiles.values()) {
+        this.detachTileTrack(tile);
+      }
+      this.tiles.clear();
+      for (const button of this.controls) {
+        button.onclick = null;
+      }
+      this.root.remove();
+      this.style.remove();
+    }
+    createControl(label, icon, handler, danger = false) {
+      const button = this.document.createElement("button");
+      button.type = "button";
+      button.className = `jmp-control${danger ? " is-danger" : ""}`;
+      button.title = label;
+      button.setAttribute("aria-label", label);
+      button.innerHTML = icon;
+      button.onclick = handler;
+      return button;
+    }
+    setControlMuted(button, muted, label, icon) {
+      if (button.getAttribute("aria-pressed") !== String(muted)) {
+        button.classList.toggle("is-muted", muted);
+        button.innerHTML = icon;
+        button.setAttribute("aria-pressed", String(muted));
+        button.setAttribute("aria-label", label);
+        button.title = label;
+      }
+    }
+    updateFeatured(screenShare, participant) {
+      const tile = this.featured;
+      tile.root.classList.toggle("is-screen-share", Boolean(screenShare));
+      tile.root.classList.toggle("is-speaker", !screenShare && Boolean(participant));
+      tile.root.classList.toggle("is-empty", !screenShare && !participant);
+      if (screenShare) {
+        this.replaceTrack(tile, screenShare.track, `Unable to attach screen share track ${screenShare.id}`);
+        tile.participantId = screenShare.id;
+        tile.root.setAttribute("aria-label", screenShare.label);
+        tile.name.textContent = screenShare.label;
+        tile.name.title = screenShare.label;
+        tile.avatar.hidden = true;
+        tile.video.hidden = !tile.attachedTrack;
+      } else if (participant) {
+        tile.root.setAttribute("aria-label", participantName(participant.participant, this.config.participantLabel));
+        this.updateTile(tile, participant);
+      } else {
+        this.showEmptyFeaturedTile();
+      }
+    }
+    showEmptyFeaturedTile() {
+      const tile = this.featured;
+      this.detachTileTrack(tile);
+      tile.participantId = "";
+      tile.root.setAttribute("aria-label", this.config.noActiveSpeakerLabel);
+      tile.video.hidden = true;
+      tile.avatar.hidden = true;
+      tile.name.innerHTML = ICONS.participantPlaceholder;
+      tile.name.removeAttribute("title");
+    }
+    updateParticipants(participants) {
+      const selectedIds = new Set(participants.map(({ participant }) => participant.id));
+      for (const [id, tile] of this.tiles) {
+        if (!selectedIds.has(id)) {
+          this.detachTileTrack(tile);
+          tile.root.remove();
+          this.tiles.delete(id);
+        }
+      }
+      this.grid.querySelectorAll(".jmp-placeholder").forEach((element) => element.remove());
+      participants.forEach((item, index) => {
+        const { id } = item.participant;
+        let tile = this.tiles.get(id);
+        if (!tile) {
+          tile = this.createTile(id, "jmp-tile", "jmp-video", "jmp-name");
+          this.tiles.set(id, tile);
+        }
+        tile.root.classList.toggle("is-local", Boolean(item.participant.local));
+        this.updateTile(tile, item);
+        const expectedAtPosition = this.grid.children.item(index);
+        if (expectedAtPosition !== tile.root) {
+          this.grid.insertBefore(tile.root, expectedAtPosition);
+        }
+      });
+      const visibleCount = participants.length > 2 ? 4 : 2;
+      for (let index = participants.length; index < visibleCount; index += 1) {
+        this.grid.appendChild(this.createParticipantPlaceholder());
+      }
+      this.grid.dataset.count = String(visibleCount);
+    }
+    createParticipantPlaceholder() {
+      const root = this.document.createElement("div");
+      const icon = this.document.createElement("div");
+      root.className = "jmp-tile jmp-placeholder";
+      root.setAttribute("aria-label", this.config.waitingParticipantLabel);
+      icon.className = "jmp-placeholder-icon";
+      icon.innerHTML = ICONS.participantPlaceholder;
+      root.appendChild(icon);
+      return root;
+    }
+    createTile(participantId, rootClass, videoClass, nameClass) {
+      const root = this.document.createElement("div");
+      const video = this.document.createElement("video");
+      const avatar = this.document.createElement("div");
+      const avatarCircle = this.document.createElement("div");
+      const name = this.document.createElement("div");
+      root.className = rootClass;
+      video.className = videoClass;
+      video.autoplay = true;
+      video.muted = true;
+      video.playsInline = true;
+      avatar.className = "jmp-avatar";
+      avatarCircle.className = "jmp-avatar-circle";
+      name.className = nameClass;
+      avatar.appendChild(avatarCircle);
+      root.append(avatar, video, name);
+      return { avatar, avatarCircle, name, participantId, root, video };
+    }
+    updateTile(tile, { participant, track }) {
+      const name = participantName(participant, this.config.participantLabel);
+      this.replaceTrack(tile, track, `Unable to attach track for ${participant.id}`);
+      tile.participantId = participant.id;
+      tile.name.textContent = name;
+      tile.name.title = name;
+      const hasVideo = Boolean(tile.attachedTrack);
+      tile.video.hidden = !hasVideo;
+      tile.avatar.hidden = hasVideo;
+      if (!hasVideo) {
+        this.renderTileAvatar(tile, participant);
+      }
+    }
+    renderTileAvatar(tile, participant) {
+      const url = participantAvatar(participant);
+      const initials = participantInitials(participant, this.config.participantLabel);
+      if (tile.avatarUrl === url && tile.avatarInitials === initials) {
+        return;
+      }
+      tile.avatarInitials = initials;
+      tile.avatarUrl = url;
+      tile.avatarCircle.textContent = initials;
+      if (!url) {
+        return;
+      }
+      const image = this.document.createElement("img");
+      image.alt = "";
+      if (this.restrictAvatarRequests) {
+        image.crossOrigin = "anonymous";
+        image.referrerPolicy = "no-referrer";
+      }
+      image.addEventListener("load", () => {
+        if (!this.destroyed && tile.root.isConnected && tile.avatarUrl === url && tile.avatarInitials === initials) {
+          tile.avatarCircle.replaceChildren(image);
+        }
+      }, { once: true });
+      image.src = url;
+    }
+    replaceTrack(tile, track, errorMessage) {
+      if (tile.attachedTrack === track) {
+        return;
+      }
+      this.detachTileTrack(tile);
+      if (!track) {
+        return;
+      }
+      try {
+        track.attach(tile.video);
+        tile.attachedTrack = track;
+      } catch (error) {
+        this.log(errorMessage, error);
+        return;
+      }
+      try {
+        void tile.video.play()?.catch(() => void 0);
+      } catch {
+      }
+    }
+    detachTileTrack(tile) {
+      if (tile.attachedTrack) {
+        try {
+          tile.attachedTrack.detach?.(tile.video);
+        } catch (error) {
+          this.log(`Unable to detach track for ${tile.participantId}`, error);
+        }
+        tile.attachedTrack = void 0;
+      }
+      tile.video.srcObject = null;
+    }
+  };
+
+  // src/iframe/media.ts
+  var VIDEO_SLOT_COUNT = 5;
+  var EmbedMediaConnection = class {
+    constructor(peer, send, onError) {
+      this.peer = peer;
+      this.send = send;
+      this.onError = onError;
+      peer.onicecandidate = ({ candidate }) => {
+        if (this.closed || !candidate) {
+          return;
+        }
+        try {
+          const init = candidate.toJSON();
+          if (this.localDescriptionSent) {
+            this.send({ type: "candidate", candidate: init });
+          } else {
+            this.outgoingCandidates.push(init);
+          }
+        } catch (error) {
+          this.fail(error);
+        }
+      };
+      peer.onconnectionstatechange = () => {
+        if (peer.connectionState === "failed") {
+          this.fail(new Error("PiP video connection failed"));
+        }
+      };
+    }
+    closed = false;
+    localDescriptionSent = false;
+    incomingCandidates = [];
+    outgoingCandidates = [];
+    queue = Promise.resolve();
+    handleSignal(signal) {
+      this.enqueue(async () => {
+        if (signal.type !== "candidate") {
+          await this.handleDescription(signal);
+        } else if (this.peer.remoteDescription) {
+          await this.peer.addIceCandidate(signal.candidate);
+        } else {
+          this.incomingCandidates.push(signal.candidate);
+        }
+      });
+    }
+    close() {
+      if (this.closed) {
+        return;
+      }
+      this.closed = true;
+      this.incomingCandidates.length = 0;
+      this.outgoingCandidates.length = 0;
+      this.peer.onicecandidate = null;
+      this.peer.onconnectionstatechange = null;
+      this.peer.ontrack = null;
+      this.peer.close();
+    }
+    enqueue(task) {
+      if (!this.closed) {
+        this.queue = this.queue.then(() => this.closed ? void 0 : task()).catch((error) => this.fail(error));
+      }
+    }
+    fail(error) {
+      if (!this.closed) {
+        this.close();
+        this.onError(error);
+      }
+    }
+    async setRemoteDescription(description) {
+      const media = description.sdp.split(/\r?\n/u).filter((line) => line.startsWith("m="));
+      if (media.length !== VIDEO_SLOT_COUNT || media.some((line) => !line.startsWith("m=video "))) {
+        throw new Error("PiP video connection requires five video-only media sections");
+      }
+      await this.peer.setRemoteDescription(description);
+      for (const candidate of this.incomingCandidates.splice(0)) {
+        if (this.closed) {
+          return;
+        }
+        await this.peer.addIceCandidate(candidate);
+      }
+    }
+    async sendDescription(type, description) {
+      if (this.closed) {
+        return;
+      }
+      await this.peer.setLocalDescription(description);
+      if (this.closed) {
+        return;
+      }
+      const sdp = this.peer.localDescription?.sdp;
+      if (!sdp) {
+        throw new Error("PiP video connection did not produce a local description");
+      }
+      this.send({ type, sdp });
+      this.localDescriptionSent = true;
+      for (const candidate of this.outgoingCandidates.splice(0)) {
+        if (this.closed) {
+          return;
+        }
+        this.send({ type: "candidate", candidate });
+      }
+    }
+  };
+  var EmbedMediaSender = class extends EmbedMediaConnection {
+    senders = [];
+    started = false;
+    tracks = Array.from({ length: VIDEO_SLOT_COUNT }, () => null);
+    updateQueued = false;
+    setTracks(tracks) {
+      if (this.closed) {
+        return;
+      }
+      const nextTracks = Array.from({ length: VIDEO_SLOT_COUNT }, (_, slot) => {
+        const track = tracks[slot];
+        return track?.kind === "video" && track.readyState === "live" ? track : null;
+      });
+      if (nextTracks.every((track, slot) => track === this.tracks[slot])) {
+        return;
+      }
+      this.tracks = nextTracks;
+      if (this.started && !this.updateQueued) {
+        this.updateQueued = true;
+        this.enqueue(async () => {
+          this.updateQueued = false;
+          await this.replaceTracks();
+        });
+      }
+    }
+    start() {
+      if (this.started || this.closed) {
+        return;
+      }
+      this.started = true;
+      this.enqueue(async () => {
+        this.senders = Array.from({ length: VIDEO_SLOT_COUNT }, () => this.peer.addTransceiver("video", { direction: "sendonly" }).sender);
+        await this.replaceTracks();
+        if (!this.closed) {
+          await this.sendDescription("offer", await this.peer.createOffer());
+        }
+      });
+    }
+    close() {
+      super.close();
+      this.senders = [];
+      this.tracks = [];
+    }
+    async handleDescription(description) {
+      if (description.type === "answer" && this.peer.localDescription && !this.peer.remoteDescription) {
+        await this.setRemoteDescription(description);
+      }
+    }
+    async replaceTracks() {
+      await Promise.all(this.senders.map((sender, slot) => {
+        const track = this.tracks[slot];
+        return sender.track !== track ? sender.replaceTrack(track) : void 0;
+      }));
+    }
+  };
+
+  // src/iframe/client.ts
+  var OPEN_TIMEOUT_MS = 8e3;
+  var IframePiPClient = class {
+    constructor(host, config, source) {
+      this.host = host;
+      this.config = config;
+      this.source = source;
+      this.labels = Object.fromEntries(
+        Object.entries(config).filter((entry) => typeof entry[1] === "string").map(([key, value]) => [key, value.slice(0, 1024)])
+      );
+      host.addEventListener("message", this.onMessage);
+      host.addEventListener("pagehide", this.disconnect);
+      host.addEventListener("pageshow", this.announce);
+      this.announce();
+    }
+    connection;
+    mediaWindow;
+    openRequest;
+    participantSlots = /* @__PURE__ */ new Map();
+    statusKey;
+    snapshotKey;
+    labels;
+    get connected() {
+      return Boolean(this.connection);
+    }
+    get open() {
+      return Boolean(this.mediaWindow);
+    }
+    get automatic() {
+      return Boolean(this.mediaWindow?.automatic);
+    }
+    get pending() {
+      return Boolean(this.openRequest);
+    }
+    requestOpen() {
+      const connection = this.connection;
+      if (!connection) {
+        return Promise.resolve(false);
+      }
+      if (this.open) {
+        return Promise.resolve(true);
+      }
+      if (this.pending) {
+        return Promise.resolve(false);
+      }
+      if (!this.source.getStatus().joined) {
+        this.source.showError("\u0427\u0442\u043E\u0431\u044B \u043E\u0442\u043A\u0440\u044B\u0442\u044C PiP, \u0441\u043D\u0430\u0447\u0430\u043B\u0430 \u0432\u043E\u0439\u0434\u0438\u0442\u0435 \u0432 \u043A\u043E\u043D\u0444\u0435\u0440\u0435\u043D\u0446\u0438\u044E.");
+        return Promise.resolve(false);
+      }
+      return new Promise((resolve) => {
+        this.openRequest = {
+          resolve,
+          timeout: this.host.setTimeout(() => {
+            this.close();
+            this.source.showError("\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u043E\u0442\u043A\u0440\u044B\u0442\u044C PiP. \u041F\u043E\u043F\u0440\u043E\u0431\u0443\u0439\u0442\u0435 \u043A\u043D\u043E\u043F\u043A\u0443 \u043D\u0430 \u0441\u0442\u0440\u0430\u043D\u0438\u0446\u0435 \u0441 \u043A\u043E\u043D\u0444\u0435\u0440\u0435\u043D\u0446\u0438\u0435\u0439.");
+          }, OPEN_TIMEOUT_MS)
+        };
+        sendIframeMessage(this.host.parent, connection.origin, { connection: connection.id, type: "request-open" });
+      });
+    }
+    close() {
+      const connection = this.connection;
+      if (connection && (this.open || this.pending)) {
+        sendIframeMessage(this.host.parent, connection.origin, { connection: connection.id, type: "request-close" });
+      }
+      this.clearMediaWindow();
+      this.settleOpenRequest(false);
+    }
+    destroy() {
+      this.disconnect();
+      this.host.removeEventListener("message", this.onMessage);
+      this.host.removeEventListener("pagehide", this.disconnect);
+      this.host.removeEventListener("pageshow", this.announce);
+    }
+    update() {
+      const connection = this.connection;
+      if (!connection) {
+        return;
+      }
+      const status = this.source.getStatus();
+      const key = JSON.stringify(status);
+      if (key !== this.statusKey) {
+        sendIframeMessage(this.host.parent, connection.origin, {
+          connection: connection.id,
+          labels: this.labels,
+          lang: this.host.document.documentElement.lang.slice(0, 32),
+          status,
+          type: "status"
+        });
+        this.statusKey = key;
+      }
+      if (!status.joined) {
+        this.close();
+      } else if (this.mediaWindow) {
+        this.updateMediaWindow(connection, this.mediaWindow);
+      }
+    }
+    announce = () => {
+      for (const origin of this.config.allowedParentOrigins ?? []) {
+        sendIframeMessage(this.host.parent, origin, { type: "available" });
+      }
+    };
+    disconnect = () => {
+      const connection = this.connection;
+      if (connection) {
+        sendIframeMessage(this.host.parent, connection.origin, { connection: connection.id, type: "detach" });
+      }
+      this.connection = void 0;
+      this.statusKey = void 0;
+      this.close();
+    };
+    onMessage = (event) => {
+      if (event.source !== this.host.parent || !this.config.allowedParentOrigins?.includes(event.origin)) {
+        return;
+      }
+      const message = readIframeMessage(event.data);
+      if (!message || message.type === "available") {
+        return;
+      }
+      const connection = this.connection;
+      if (message.type === "hello") {
+        if (connection?.id !== message.connection || connection.origin !== event.origin) {
+          this.clearMediaWindow();
+          this.settleOpenRequest(false);
+          this.connection = { id: message.connection, origin: event.origin };
+          this.statusKey = void 0;
+        }
+        this.update();
+        return;
+      }
+      if (connection?.id !== message.connection || connection.origin !== event.origin) {
+        return;
+      }
+      switch (message.type) {
+        case "detach":
+          this.connection = void 0;
+          this.statusKey = void 0;
+          this.close();
+          break;
+        case "opened":
+          if (this.source.getStatus().joined) {
+            this.startMediaWindow(connection, message.windowId, message.automatic);
+          } else {
+            sendIframeMessage(
+              this.host.parent,
+              connection.origin,
+              { connection: connection.id, type: "request-close" }
+            );
+            this.settleOpenRequest(false);
+          }
+          break;
+        case "open-failed":
+          if (this.pending) {
+            this.settleOpenRequest(false);
+            this.source.showError("\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u043E\u0442\u043A\u0440\u044B\u0442\u044C PiP. \u041F\u043E\u043F\u0440\u043E\u0431\u0443\u0439\u0442\u0435 \u043A\u043D\u043E\u043F\u043A\u0443 \u043D\u0430 \u0441\u0442\u0440\u0430\u043D\u0438\u0446\u0435 \u0441 \u043A\u043E\u043D\u0444\u0435\u0440\u0435\u043D\u0446\u0438\u0435\u0439.");
+          }
+          break;
+        case "closed":
+          if (this.mediaWindow?.id === message.windowId) {
+            this.clearMediaWindow();
+            this.settleOpenRequest(false);
+          }
+          break;
+        case "signal":
+          if (this.mediaWindow?.id === message.windowId) {
+            this.mediaWindow.sender.handleSignal(message.signal);
+          }
+          break;
+        case "control":
+          if (this.mediaWindow?.id === message.windowId && this.source.getStatus().joined) {
+            this.source.runControl(message.action);
+          }
+          break;
+      }
+    };
+    startMediaWindow(connection, id, automatic) {
+      if (this.mediaWindow?.id === id) {
+        this.settleOpenRequest(true);
+        return;
+      }
+      this.clearMediaWindow();
+      const reportError = (error) => {
+        sendIframeMessage(this.host.parent, connection.origin, {
+          connection: connection.id,
+          error: String(error).slice(0, 1024),
+          type: "media-error",
+          windowId: id
+        });
+        if (this.mediaWindow?.id === id) {
+          this.clearMediaWindow();
+        }
+        this.settleOpenRequest(false);
+      };
+      try {
+        const sender = new EmbedMediaSender(
+          new this.host.RTCPeerConnection({ iceServers: [] }),
+          (signal) => sendIframeMessage(
+            this.host.parent,
+            connection.origin,
+            { connection: connection.id, signal, type: "signal", windowId: id }
+          ),
+          reportError
+        );
+        const mediaWindow = { automatic, id, sender };
+        this.mediaWindow = mediaWindow;
+        this.updateMediaWindow(connection, mediaWindow);
+        sender.start();
+        this.settleOpenRequest(this.mediaWindow === mediaWindow);
+      } catch (error) {
+        reportError(error);
+      }
+    }
+    updateMediaWindow(connection, mediaWindow) {
+      const state = this.source.getViewState();
+      const tiles = state.participants.slice(0, VIDEO_SLOT_COUNT - 1);
+      const tracks = Array(VIDEO_SLOT_COUNT).fill(null);
+      tracks[0] = nativeVideoTrack(state.screenShare?.track ?? state.featuredParticipant?.track);
+      const activeIds = new Set(tiles.map((item) => item.participant.id));
+      for (const id of this.participantSlots.keys()) {
+        if (!activeIds.has(id)) {
+          this.participantSlots.delete(id);
+        }
+      }
+      const reservedSlots = new Set(this.participantSlots.values());
+      const participants = tiles.map((item) => {
+        const id = item.participant.id;
+        let slot = this.participantSlots.get(id);
+        if (slot === void 0) {
+          slot = 1;
+          while (reservedSlots.has(slot)) {
+            slot += 1;
+          }
+          this.participantSlots.set(id, slot);
+          reservedSlots.add(slot);
+        }
+        tracks[slot] = nativeVideoTrack(item.track);
+        return { ...this.makeTile(item, Boolean(tracks[slot])), slot };
+      });
+      const snapshot = {
+        audioMuted: state.audioMuted,
+        featured: state.featuredParticipant && this.makeTile(state.featuredParticipant, Boolean(tracks[0])),
+        participantCounts: state.participantCounts,
+        participants,
+        screenShare: state.screenShare && {
+          hasVideo: Boolean(tracks[0]),
+          id: state.screenShare.id,
+          label: state.screenShare.label.slice(0, 1024),
+          local: state.screenShare.local
+        },
+        videoMuted: state.videoMuted
+      };
+      const key = JSON.stringify(snapshot);
+      if (key !== this.snapshotKey) {
+        sendIframeMessage(this.host.parent, connection.origin, {
+          connection: connection.id,
+          snapshot,
+          type: "snapshot",
+          windowId: mediaWindow.id
+        });
+        this.snapshotKey = key;
+      }
+      mediaWindow.sender.setTracks(tracks);
+    }
+    makeTile(item, hasVideo) {
+      const { participant } = item;
+      return {
+        avatarURL: avatarUrlForEmbed(participantAvatar(participant), this.host.document.baseURI),
+        hasVideo,
+        id: participant.id,
+        local: Boolean(participant.local),
+        name: participantName(participant, this.config.participantLabel).slice(0, 1024)
+      };
+    }
+    clearMediaWindow() {
+      this.mediaWindow?.sender.close();
+      this.mediaWindow = void 0;
+      this.participantSlots.clear();
+      this.snapshotKey = void 0;
+    }
+    settleOpenRequest(opened) {
+      const request = this.openRequest;
+      if (request) {
+        this.openRequest = void 0;
+        this.host.clearTimeout(request.timeout);
+        request.resolve(opened);
+      }
+    }
+  };
+  function nativeVideoTrack(track) {
+    const nativeTrack = track?.getTrack?.();
+    return nativeTrack?.kind === "video" && nativeTrack.readyState === "live" ? nativeTrack : null;
+  }
+
+  // src/version.ts
+  var PLUGIN_VERSION = "1.3.0";
+
   // src/plugin.ts
-  var PLUGIN_VERSION = "1.2.14";
   function isAutoPiPProtocolEligible(protocol) {
     return protocol === "https:" || protocol === "file:";
   }
@@ -366,13 +1242,9 @@ body { background: #111827; }
     automatic = false;
     connectDeadline = 0;
     connectTimer;
-    controlButtons = /* @__PURE__ */ new Map();
     destroyed = false;
-    documentContent;
-    documentGrid;
-    documentParticipantCounts;
+    documentView;
     documentWindow;
-    featuredElements;
     featuredParticipant;
     fallbackAttachedTrack;
     fallbackCanvas;
@@ -388,6 +1260,7 @@ body { background: #111827; }
     autoPiPSuppressedByUser = false;
     closingFallbackProgrammatically = false;
     hiddenSinceLastAutoPiP = false;
+    iframeBridge;
     localCaptureActive = false;
     mediaSessionActions = /* @__PURE__ */ new Set();
     pending = false;
@@ -398,7 +1271,6 @@ body { background: #111827; }
     store;
     storeUnsubscribe;
     toolbarSyncing = false;
-    tiles = /* @__PURE__ */ new Map();
     toast;
     toastTimer;
     waitingForBody = false;
@@ -408,6 +1280,9 @@ body { background: #111827; }
       this.handleStoreChange();
     };
     onVisibilityChange = () => {
+      if (this.iframeBridge) {
+        return;
+      }
       if (this.host.document.visibilityState !== "visible") {
         if (this.config.autoOpen && !this.autoPiPSuppressedByUser) {
           this.hiddenSinceLastAutoPiP = true;
@@ -429,6 +1304,26 @@ body { background: #111827; }
       if (this.destroyed || !this.config.enabled) {
         return;
       }
+      if (!this.isTopLevel() && this.host.parent === this.host.top && this.config.allowedParentOrigins?.length && typeof this.host.RTCPeerConnection === "function") {
+        this.iframeBridge = new IframePiPClient(this.host, this.config, {
+          getStatus: () => this.getIframeStatus(),
+          getViewState: () => this.getDocumentViewState(),
+          runControl: (action) => {
+            switch (action) {
+              case "toggleAudio":
+                this.toggleAudio();
+                break;
+              case "toggleVideo":
+                this.toggleVideo();
+                break;
+              case "hangup":
+                this.hangup();
+                break;
+            }
+          },
+          showError: (message) => this.showMessage(message)
+        });
+      }
       this.host.document.addEventListener("visibilitychange", this.onVisibilityChange);
       this.installMediaSessionHandlers();
       this.connectDeadline = Date.now() + CONNECT_TIMEOUT_MS;
@@ -448,6 +1343,7 @@ body { background: #111827; }
     }
     close() {
       this.pending = false;
+      this.iframeBridge?.close();
       if (this.documentWindow) {
         const pipWindow = this.documentWindow;
         this.cleanupDocumentWindow();
@@ -474,6 +1370,7 @@ body { background: #111827; }
       }
       this.destroyed = true;
       void this.close();
+      this.iframeBridge?.destroy();
       if (this.connectTimer !== void 0) {
         this.host.clearTimeout(this.connectTimer);
         this.connectTimer = void 0;
@@ -524,13 +1421,13 @@ body { background: #111827; }
           secureContext: this.host.isSecureContext === true,
           suppressedByUser: this.autoPiPSuppressedByUser
         },
-        automatic: this.automatic,
+        automatic: this.iframeBridge?.automatic || this.automatic,
         destroyed: this.destroyed,
         mode: this.getSupportedMode(),
-        open: Boolean(this.documentWindow || this.fallbackVideo && documentWithPiP.pictureInPictureElement === this.fallbackVideo),
+        open: Boolean(this.iframeBridge?.open || this.documentWindow || this.fallbackVideo && documentWithPiP.pictureInPictureElement === this.fallbackVideo),
         participantCounts: { ...this.participantCounts },
         participants: this.selected.map(({ participant }) => participant.id),
-        pending: this.pending,
+        pending: this.iframeBridge?.pending || this.pending,
         screenShare: this.screenShare ? {
           id: this.screenShare.id,
           label: this.screenShare.label,
@@ -576,6 +1473,9 @@ body { background: #111827; }
       };
     }
     installMediaSessionHandlers() {
+      if (this.iframeBridge) {
+        return;
+      }
       const mediaSession = this.host.navigator.mediaSession;
       if (!mediaSession?.setActionHandler) {
         return;
@@ -616,6 +1516,9 @@ body { background: #111827; }
       }
     }
     cleanupMediaSessionHandlers() {
+      if (this.iframeBridge) {
+        return;
+      }
       const mediaSession = this.host.navigator.mediaSession;
       if (!mediaSession?.setActionHandler) {
         return;
@@ -667,6 +1570,9 @@ body { background: #111827; }
       if (this.pending) {
         return Promise.resolve(false);
       }
+      if (this.iframeBridge?.connected) {
+        return this.iframeBridge.requestOpen();
+      }
       const canUseDocumentPiP = this.isTopLevel() && typeof this.host.documentPictureInPicture?.requestWindow === "function";
       if (canUseDocumentPiP) {
         return this.openDocumentPiP(automatic);
@@ -707,9 +1613,7 @@ body { background: #111827; }
         this.automatic = this.pendingAutomatic;
         this.documentWindow = pipWindow;
         this.setupDocumentWindow(pipWindow);
-        this.updateDocumentFeatured();
-        this.updateDocumentParticipants();
-        this.updateControlState();
+        this.documentView?.update(this.getDocumentViewState());
         pipWindow.addEventListener("pagehide", () => {
           if (this.documentWindow === pipWindow) {
             if (this.automatic) {
@@ -759,98 +1663,19 @@ body { background: #111827; }
     }
     setupDocumentWindow(pipWindow) {
       const document = pipWindow.document;
-      document.title = this.config.windowTitle;
       document.documentElement.lang = this.host.document.documentElement.lang || "ru";
-      document.body.replaceChildren();
-      const style = document.createElement("style");
-      style.textContent = DOCUMENT_PIP_STYLES;
-      document.head.appendChild(style);
-      const root = document.createElement("div");
-      const content = document.createElement("div");
-      const featuredRoot = document.createElement("div");
-      const featuredVideo = document.createElement("video");
-      const featuredAvatar = document.createElement("div");
-      const featuredAvatarCircle = document.createElement("div");
-      const featuredLabel = document.createElement("div");
-      const grid = document.createElement("div");
-      const controls = document.createElement("div");
-      const participantCounts = document.createElement("div");
-      const conferenceCount = document.createElement("strong");
-      const lobbyCount = document.createElement("strong");
-      root.className = "jmp-root";
-      content.className = "jmp-content has-screen-share";
-      featuredRoot.className = "jmp-screen-share is-empty";
-      featuredVideo.className = "jmp-screen-share-video";
-      featuredVideo.autoplay = true;
-      featuredVideo.hidden = true;
-      featuredVideo.muted = true;
-      featuredVideo.playsInline = true;
-      featuredAvatar.className = "jmp-avatar jmp-featured-avatar";
-      featuredAvatar.hidden = true;
-      featuredAvatarCircle.className = "jmp-avatar-circle";
-      featuredLabel.className = "jmp-screen-share-label";
-      featuredLabel.innerHTML = ICONS.participantPlaceholder;
-      featuredRoot.setAttribute("aria-label", this.config.noActiveSpeakerLabel);
-      grid.className = "jmp-grid";
-      controls.className = "jmp-controls";
-      participantCounts.className = "jmp-participant-counts";
-      participantCounts.setAttribute("aria-live", "polite");
-      participantCounts.append(
-        `${this.config.participantsLabel}: `,
-        conferenceCount,
-        ` \xB7 ${this.config.lobbyLabel}: `,
-        lobbyCount
-      );
-      controls.append(
-        this.createControl(document, "audio", this.config.microphoneLabel, ICONS.microphone, () => this.toggleAudio()),
-        this.createControl(document, "video", this.config.cameraLabel, ICONS.camera, () => this.toggleVideo()),
-        this.createControl(document, "return", this.config.returnToConferenceLabel, ICONS.return, () => {
+      this.documentView = new DocumentPiPView(document, this.config, {
+        hangup: () => this.hangup(),
+        returnToConference: () => {
           try {
             this.host.focus();
           } catch {
           }
           void this.close();
-        }),
-        this.createControl(
-          document,
-          "hangup",
-          this.config.hangupLabel,
-          ICONS.hangup,
-          () => this.hangup(),
-          true
-        )
-      );
-      featuredAvatar.append(featuredAvatarCircle);
-      featuredRoot.append(featuredAvatar, featuredVideo, featuredLabel);
-      content.append(featuredRoot, grid);
-      root.append(content, controls, participantCounts);
-      document.body.append(root);
-      this.documentContent = content;
-      this.documentGrid = grid;
-      this.documentParticipantCounts = {
-        conference: conferenceCount,
-        lobby: lobbyCount
-      };
-      this.featuredElements = {
-        avatar: featuredAvatar,
-        avatarCircle: featuredAvatarCircle,
-        name: featuredLabel,
-        participantId: "",
-        root: featuredRoot,
-        video: featuredVideo
-      };
-      this.updateParticipantCountSummary();
-    }
-    createControl(document, action, label, icon, handler, danger = false) {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = `jmp-control${danger ? " is-danger" : ""}`;
-      button.title = label;
-      button.setAttribute("aria-label", label);
-      button.innerHTML = icon;
-      button.addEventListener("click", handler);
-      this.controlButtons.set(action, button);
-      return button;
+        },
+        toggleAudio: () => this.toggleAudio(),
+        toggleVideo: () => this.toggleVideo()
+      }, (message, error) => this.log("warn", message, error));
     }
     handleStoreChange() {
       if (this.destroyed || !this.store) {
@@ -869,10 +1694,8 @@ body { background: #111827; }
           this.featuredParticipant ? [this.featuredParticipant.participant.id] : []
         );
         this.updateFallbackVideo();
-        this.updateDocumentFeatured();
-        this.updateDocumentParticipants();
-        this.updateParticipantCountSummary();
-        this.updateControlState();
+        this.documentView?.update(this.getDocumentViewState());
+        this.iframeBridge?.update();
       } catch (error) {
         this.log("warn", "Unable to process Jitsi state update", error);
       }
@@ -891,7 +1714,7 @@ body { background: #111827; }
           continue;
         }
         const mediaTrack = jitsiTrack.getTrack?.();
-        if (mediaTrack?.readyState === "ended") {
+        if (mediaTrack?.readyState === "ended" || this.iframeBridge && (mediaTrack?.readyState !== "live" || ["desktop", "screen"].includes(trackState.videoType ?? jitsiTrack.getVideoType?.() ?? ""))) {
           continue;
         }
         captureActive = true;
@@ -907,7 +1730,21 @@ body { background: #111827; }
     hasActiveLocalCapture() {
       return this.getLocalCaptureState().captureActive;
     }
+    getIframeStatus() {
+      const joined = Boolean(this.store && this.host.APP?.conference?.isJoined?.());
+      const capture = joined ? this.getLocalCaptureState() : { audioActive: false, captureActive: false, videoActive: false };
+      return {
+        ...capture,
+        autoOpen: this.config.autoOpen,
+        closeAutoOnReturn: this.config.closeAutoOnReturn,
+        joined
+      };
+    }
     syncMediaSessionCaptureState() {
+      if (this.iframeBridge) {
+        this.localCaptureActive = this.getLocalCaptureState().captureActive;
+        return;
+      }
       const mediaSession = this.host.navigator.mediaSession;
       if (!mediaSession) {
         return;
@@ -963,208 +1800,20 @@ body { background: #111827; }
         this.toolbarSyncing = false;
       }
     }
-    updateDocumentParticipants() {
-      const grid = this.documentGrid;
-      if (!grid || !this.documentWindow) {
-        return;
-      }
-      const selectedIds = new Set(this.selected.map(({ participant }) => participant.id));
-      for (const [id, tile] of this.tiles) {
-        if (!selectedIds.has(id)) {
-          this.detachTileTrack(tile);
-          tile.root.remove();
-          this.tiles.delete(id);
-        }
-      }
-      grid.querySelectorAll(".jmp-placeholder, .jmp-empty").forEach((element) => element.remove());
-      for (const item of this.selected) {
-        let tile = this.tiles.get(item.participant.id);
-        if (!tile) {
-          tile = this.createTile(this.documentWindow.document, item.participant);
-          this.tiles.set(item.participant.id, tile);
-        }
-        this.updateTile(tile, item);
-        const expectedAtPosition = grid.children.item(this.selected.indexOf(item));
-        if (expectedAtPosition !== tile.root) {
-          grid.insertBefore(tile.root, expectedAtPosition);
-        }
-      }
-      const visibleCount = this.selected.length > 2 ? 4 : 2;
-      const placeholderCount = visibleCount - this.selected.length;
-      for (let index = 0; index < placeholderCount; index += 1) {
-        grid.appendChild(this.createParticipantPlaceholder(this.documentWindow.document));
-      }
-      grid.dataset.count = String(visibleCount);
-    }
-    createParticipantPlaceholder(document) {
-      const root = document.createElement("div");
-      const icon = document.createElement("div");
-      root.className = "jmp-tile jmp-placeholder";
-      root.setAttribute("aria-label", this.config.waitingParticipantLabel);
-      icon.className = "jmp-placeholder-icon";
-      icon.innerHTML = ICONS.participantPlaceholder;
-      root.append(icon);
-      return root;
-    }
-    updateDocumentFeatured() {
-      const elements = this.featuredElements;
-      const content = this.documentContent;
-      if (!elements || !content) {
-        return;
-      }
-      const screenShare = this.screenShare;
-      const participant = this.featuredParticipant;
-      content.classList.add("has-screen-share");
-      elements.root.hidden = false;
-      if (screenShare) {
-        elements.participantId = screenShare.id;
-        elements.root.classList.remove("is-empty", "is-speaker");
-        elements.root.classList.add("is-screen-share");
-        elements.root.setAttribute("aria-label", screenShare.label);
-        elements.name.textContent = screenShare.label;
-        elements.name.title = screenShare.label;
-        elements.avatar.hidden = true;
-        if (elements.attachedTrack !== screenShare.track) {
-          this.detachTileTrack(elements);
-          try {
-            screenShare.track.attach(elements.video);
-            elements.attachedTrack = screenShare.track;
-            this.playVideo(elements.video);
-          } catch (error) {
-            this.log("warn", `Unable to attach screen share track ${screenShare.id}`, error);
-          }
-        }
-        elements.video.hidden = !elements.attachedTrack;
-        return;
-      }
-      if (participant) {
-        const name = participantName(participant.participant, this.config.participantLabel);
-        elements.participantId = participant.participant.id;
-        elements.root.classList.remove("is-empty", "is-screen-share");
-        elements.root.classList.add("is-speaker");
-        elements.root.setAttribute("aria-label", name);
-        this.updateTile(elements, participant);
-        return;
-      }
-      this.detachTileTrack(elements);
-      elements.participantId = "";
-      elements.root.classList.remove("is-screen-share", "is-speaker");
-      elements.root.classList.add("is-empty");
-      elements.root.setAttribute("aria-label", this.config.noActiveSpeakerLabel);
-      elements.video.hidden = true;
-      elements.avatar.hidden = true;
-      elements.name.innerHTML = ICONS.participantPlaceholder;
-      elements.name.removeAttribute("title");
-    }
-    createTile(document, participant) {
-      const root = document.createElement("div");
-      const video = document.createElement("video");
-      const avatar = document.createElement("div");
-      const avatarCircle = document.createElement("div");
-      const name = document.createElement("div");
-      root.className = "jmp-tile";
-      root.classList.toggle("is-local", Boolean(participant.local));
-      video.className = "jmp-video";
-      video.autoplay = true;
-      video.muted = true;
-      video.playsInline = true;
-      avatar.className = "jmp-avatar";
-      avatarCircle.className = "jmp-avatar-circle";
-      name.className = "jmp-name";
-      avatar.appendChild(avatarCircle);
-      root.append(avatar, video, name);
+    getDocumentViewState() {
       return {
-        avatar,
-        avatarCircle,
-        name,
-        participantId: participant.id,
-        root,
-        video
+        ...this.getMutedState(),
+        featuredParticipant: this.featuredParticipant,
+        participantCounts: this.participantCounts,
+        participants: this.selected,
+        screenShare: this.screenShare
       };
     }
-    updateTile(tile, item) {
-      const { participant, track } = item;
-      const name = participantName(participant, this.config.participantLabel);
-      tile.name.textContent = name;
-      tile.name.title = name;
-      if (tile.attachedTrack !== track) {
-        this.detachTileTrack(tile);
-        if (track) {
-          try {
-            track.attach(tile.video);
-            tile.attachedTrack = track;
-            this.playVideo(tile.video);
-          } catch (error) {
-            this.log("warn", `Unable to attach track for ${participant.id}`, error);
-          }
-        }
-      }
-      const hasVideo = Boolean(tile.attachedTrack);
-      tile.video.hidden = !hasVideo;
-      tile.avatar.hidden = hasVideo;
-      if (!hasVideo) {
-        this.renderTileAvatar(tile, participant);
-      }
-    }
-    renderTileAvatar(tile, participant) {
-      const url = participantAvatar(participant);
-      const initials = participantInitials(participant, this.config.participantLabel);
-      if (tile.avatarUrl === url && tile.avatarInitials === initials) {
-        return;
-      }
-      tile.avatarCircle.replaceChildren();
-      tile.avatarImage = void 0;
-      tile.avatarInitials = initials;
-      tile.avatarUrl = url;
-      tile.avatarCircle.textContent = initials;
-      if (!url) {
-        return;
-      }
-      const image = tile.root.ownerDocument.createElement("img");
-      image.alt = "";
-      image.src = url;
-      image.addEventListener("load", () => {
-        if (tile.avatarUrl === url && tile.avatarInitials === initials) {
-          tile.avatarCircle.replaceChildren(image);
-          tile.avatarImage = image;
-        }
-      }, { once: true });
-      image.addEventListener("error", () => image.remove(), { once: true });
-    }
-    detachTileTrack(tile) {
-      if (tile.attachedTrack) {
-        try {
-          tile.attachedTrack.detach?.(tile.video);
-        } catch (error) {
-          this.log("warn", `Unable to detach track for ${tile.participantId}`, error);
-        }
-        tile.attachedTrack = void 0;
-      }
-      tile.video.srcObject = null;
-    }
     cleanupDocumentWindow() {
-      if (this.featuredElements) {
-        this.detachTileTrack(this.featuredElements);
-      }
-      for (const tile of this.tiles.values()) {
-        this.detachTileTrack(tile);
-      }
-      this.tiles.clear();
-      this.controlButtons.clear();
-      this.documentContent = void 0;
-      this.documentGrid = void 0;
-      this.documentParticipantCounts = void 0;
+      this.documentView?.destroy();
+      this.documentView = void 0;
       this.documentWindow = void 0;
-      this.featuredElements = void 0;
       this.automatic = false;
-    }
-    updateParticipantCountSummary() {
-      const elements = this.documentParticipantCounts;
-      if (!elements) {
-        return;
-      }
-      elements.conference.textContent = String(this.participantCounts.conference);
-      elements.lobby.textContent = String(this.participantCounts.lobby);
     }
     ensureFallbackVideo() {
       if (this.fallbackVideo || this.destroyed) {
@@ -1301,27 +1950,19 @@ body { background: #111827; }
       const streamTrack = this.fallbackCanvasStream?.getVideoTracks()[0];
       streamTrack?.requestFrame?.();
     }
-    updateControlState() {
+    getMutedState() {
       const conference = this.host.APP?.conference;
-      const audioMuted = conference?.isLocalAudioMuted?.() ?? false;
-      const videoMuted = conference?.isLocalVideoMuted?.() ?? false;
-      this.setControlMuted("audio", audioMuted, audioMuted ? this.config.enableMicrophoneLabel : this.config.disableMicrophoneLabel);
-      this.setControlMuted("video", videoMuted, videoMuted ? this.config.enableCameraLabel : this.config.disableCameraLabel);
+      return {
+        audioMuted: conference?.isLocalAudioMuted?.() ?? false,
+        videoMuted: conference?.isLocalVideoMuted?.() ?? false
+      };
     }
-    setControlMuted(action, muted, label) {
-      const button = this.controlButtons.get(action);
-      if (!button) {
-        return;
+    updateControlState() {
+      if (this.documentView) {
+        const { audioMuted, videoMuted } = this.getMutedState();
+        this.documentView.updateControls(audioMuted, videoMuted);
       }
-      button.classList.toggle("is-muted", muted);
-      if (action === "audio") {
-        button.innerHTML = muted ? ICONS.microphoneMuted : ICONS.microphone;
-      } else if (action === "video") {
-        button.innerHTML = muted ? ICONS.cameraMuted : ICONS.camera;
-      }
-      button.setAttribute("aria-pressed", String(muted));
-      button.setAttribute("aria-label", label);
-      button.title = label;
+      this.iframeBridge?.update();
     }
     toggleAudio() {
       try {
@@ -1358,7 +1999,7 @@ body { background: #111827; }
       return documentWithPiP.pictureInPictureEnabled !== false && typeof prototype?.requestPictureInPicture === "function";
     }
     getSupportedMode() {
-      if (this.isTopLevel() && typeof this.host.documentPictureInPicture?.requestWindow === "function") {
+      if (this.iframeBridge?.connected || this.isTopLevel() && typeof this.host.documentPictureInPicture?.requestWindow === "function") {
         return "document";
       }
       return this.supportsVideoPiP() ? "video" : "none";

@@ -13,22 +13,23 @@ The plugin is developed and tested against Jitsi Meet `2.0.11146` (`stable/jitsi
 For production, copy `dist/jitsi-meet-pip.min.js` to a directory served by Jitsi, such as `/usr/share/jitsi-meet/libs/`, and add this to `plugin.head.html`:
 
 ```html
-<script src="/libs/jitsi-meet-pip.min.js?v=1.2.14"></script>
+<script src="/libs/jitsi-meet-pip.min.js?v=1.3.0"></script>
 ```
 
 The stock Jitsi Meet 2.0.11146 `plugin.head.html` is included after `app.bundle.min.js`. The plugin first adds its button to the global `config.customToolbarButtons` array and synchronizes it with the Redux configuration after `APP.store` becomes available. This keeps the button registered even when Jitsi asynchronously reloads `config.js`.
 
-A regular `npm run build` produces two functionally identical standalone files with no runtime dependencies:
+A regular `npm run build` produces minified and readable standalone files with no runtime dependencies.
 
 - `dist/jitsi-meet-pip.min.js` — minified production bundle;
 - `dist/jitsi-meet-pip.js` — readable unminified bundle for auditing and debugging.
 
-`npm run build:debug` additionally creates a source map for the unminified file.
+`npm run build:debug` creates source maps for the readable bundles. For pages using the IFrame SDK, the production build also provides `dist/jitsi-meet-pip-embed.min.js` and its readable version `dist/jitsi-meet-pip-embed.js`.
 
 Changing `config.js` is optional. To customize the plugin, define these settings before loading it:
 
 ```js
 config.browserPip = {
+    allowedParentOrigins: [],
     enabled: true,
     autoOpen: true,
     showScreenShare: true,
@@ -55,6 +56,55 @@ config.browserPip = {
     lobbyLabel: 'In lobby'
 };
 ```
+
+## IFrame SDK
+
+The plugin chooses the mode automatically. A Jitsi tab uses the standalone bundle as before. A meeting embedded directly in a top-level page uses that page's Document PiP window once the adapter and the trusted iframe connect. Without that connection, the Jitsi button uses standard Video PiP when the browser and its permissions policy support it.
+
+1. In Jitsi's `plugin.head.html`, replace the basic script tag above with the configured version below. Enter the embedding page's exact origin, including its scheme, hostname, and port if specified. Each approved origin is a separate array entry. Use only pages you trust with in-call video and controls.
+
+   ```html
+   <script>
+       window.config = window.config || {};
+       window.config.browserPip = {
+           ...window.config.browserPip,
+           allowedParentOrigins: ['https://portal.example.com']
+       };
+   </script>
+   <script src="/libs/jitsi-meet-pip.min.js?v=1.3.0"></script>
+   ```
+
+2. On the SDK page, load `dist/jitsi-meet-pip-embed.min.js` from your site's assets or the trusted Jitsi deployment. Use the same plugin version on both pages. After creating `JitsiMeetExternalAPI`, call `JitsiBrowserPiPEmbed.attach(api)`.
+
+   ```html
+   <div id="conference"></div>
+   <button id="open-pip" type="button">Picture in Picture</button>
+   <script src="https://meet.example.com/external_api.js"></script>
+   <script src="/assets/jitsi-meet-pip-embed.min.js?v=1.3.0"></script>
+   <script>
+       const api = new JitsiMeetExternalAPI('meet.example.com', {
+           roomName: 'ExampleRoom',
+           parentNode: document.getElementById('conference'),
+           configOverwrite: { pip: { enableBrowserPiP: false } }
+       });
+       const pip = window.JitsiBrowserPiPEmbed.attach(api);
+
+       document.getElementById('open-pip').addEventListener('click', () => {
+           void pip.open();
+       });
+
+       function disposeConference() {
+           pip.destroy();
+           api.dispose();
+       }
+   </script>
+   ```
+
+The `pip.enableBrowserPiP: false` override leaves the plugin in charge of the window on Jitsi versions with built-in browser PiP. The plugin's button in Jitsi sends the open request to the SDK page via `postMessage`. The external button in the example is optional and calls `open()` directly from a click, which supplies browser activation if the in-frame button cannot open the window.
+
+`pip.getState().connected` reports a trusted connection and `ready` indicates that the user has joined. Use `pip.close()` to close the window and `pip.destroy()` before `api.dispose()`. The existing meeting and its audio stay in the iframe. While PiP is open, a local WebRTC connection carries only the selected video tracks to the window. It uses tracks that Jitsi already has and leaves the meeting's media subscriptions in place. Both sides check the message origin, source window, and session.
+
+With `autoOpen` enabled, the SDK page registers its Media Session handler after the user joins. In Chrome and Edge, test tab-switch opening over HTTPS with a live camera or microphone and Automatic Picture-in-Picture permission for the SDK page. The window opens when the browser sends `enterpictureinpicture`. `closeAutoOnReturn` closes an automatically opened window when the SDK page becomes visible again. Check delivery of the native browser event on your actual origins. See [iframe compatibility](docs/COMPATIBILITY.md#iframe-sdk).
 
 ## Labels and localization
 
@@ -94,13 +144,13 @@ An empty or whitespace-only label falls back to its built-in value. Auto PiP dia
 - Audio remains in the main Jitsi document to avoid duplicate playback and echo.
 - Controls are available for microphone, camera, returning to the conference, and hanging up. Enabled microphone and camera states use regular icons; disabled states use crossed-out icons and updated accessible action labels. Like the other PiP controls, the hangup button uses its own embedded SVG and does not depend on Jitsi toolbar DOM.
 - A compact `Participants: N · In lobby: M` row appears below the controls. The labels come from `participantsLabel` and `lobbyLabel`, and the values update through the Redux subscription without reopening PiP. Screen-share and other virtual participants are excluded.
-- An automatically opened PiP window closes when the Jitsi tab becomes visible again. A manually opened window remains open.
+- With `closeAutoOnReturn` enabled, an automatically opened PiP window closes when the conference tab becomes visible again. A manually opened window remains open.
 - If the user manually closes an automatically opened window, Auto PiP remains suppressed until the page is reloaded or the user joins a new conference. Manual PiP remains available.
-- Safari and browsers without Document PiP use standard Video PiP, showing the active screen share or one active speaker with browser-provided controls.
+- Where only standard Video PiP is available, it shows the active screen share or one active speaker with browser-provided controls.
 
-Automatic opening is controlled by the browser. Chrome and Edge require a real `https://` URL (local `http://127.0.0.1` is not sufficient), an active camera or microphone capture, a Media Session handler, and Automatic Picture-in-Picture site permission. Manual opening requires a user gesture. Document PiP requires a secure top-level page; trusted `localhost` and `127.0.0.1` origins are also usable for local manual development. Document PiP is not available inside an iframe.
+Automatic opening is controlled by the browser. Chrome and Edge require a real `https://` URL (local `http://127.0.0.1` is not sufficient), an active camera or microphone capture, a Media Session handler, and Automatic Picture-in-Picture site permission. Manual opening requires a user gesture. The top-level page owns the Document PiP window. Trusted `localhost` and `127.0.0.1` origins are also usable for local manual development.
 
-The plugin distinguishes Media Session reasons: `contentoccluded` opens an automatic window when the tab is hidden, while `useraction` is treated as a manual request from Chrome media controls. Local camera and microphone states are synchronized with Media Session. If Chrome does not send an Auto PiP event, the plugin explains the missing capture or site permission after the user returns to Jitsi.
+The plugin distinguishes Media Session reasons: `contentoccluded` opens an automatic window when the tab is hidden, while `useraction` is treated as a manual request from Chrome media controls. Local camera and microphone states are synchronized with Media Session. On a standalone Jitsi page, the plugin can show an Auto PiP diagnostic after the user returns. With the IFrame SDK, inspect `pip.getState().autoPiP` in the top-level page.
 
 ## Public API
 
@@ -136,16 +186,19 @@ The command uses only the project directory. It does not publish images, deploy 
 
 Use [test/jitsi/README.md](test/jitsi/README.md) to run a complete local Jitsi instance with the plugin. Auto PiP is available at `https://127.0.0.1:18443/` after trusting the local CA. Port `18000` remains available for manual PiP only.
 
-Manual browser smoke test:
+Run `npm run build` and start the browser smoke test from the project directory.
 
 ```bash
 docker run --rm --name jitsi-meet-pip-smoke \
   -p 127.0.0.1:4173:4173 \
+  -p 127.0.0.1:4174:4173 \
   -v "$PWD:/workspace:ro" -w /workspace \
   node:24-bookworm node test/browser/server.mjs
 ```
 
 Then open `http://127.0.0.1:4173/test/browser/`. The page contains a local mock Jitsi environment with four video streams and loads the same minified bundle intended for installation.
+
+For the IFrame SDK smoke test, open `http://127.0.0.1:4173/test/browser/iframe.html`. The mock conference loads on port `4174`, which gives it a different origin. Once the adapter is ready, try opening PiP from both pages, switching speaker or screen share, and checking the video frame count and controls. Add `?preview=1` to see the rendered window on the test page and simulate the Media Session and return events. The preview still uses real WebRTC and cross-origin messaging. The browser's native Auto PiP event requires a separate HTTPS test. Use `?preview=1&blocked=1` to check that an unapproved parent cannot establish the bridge.
 
 The contract test reads the adjacent `../jitsi-meet` directory by default. Override it with:
 

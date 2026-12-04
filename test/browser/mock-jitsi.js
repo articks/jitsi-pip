@@ -6,15 +6,20 @@
         [ 'dave', 'Давид', '#7c3aed' ]
     ];
     const localParticipant = { id: 'local', local: true, name: 'Вы' };
+    const options = window.__mockJitsiOptions ?? {};
+    const cameraDefinitions = options.localVideo
+        ? [ ...definitions, [ localParticipant.id, localParticipant.name, '#475569' ] ]
+        : definitions;
     const remote = new Map(definitions.map(([ id, name ]) => [ id, { id, name } ]));
     const tracks = new Map();
     let order = definitions.map(([ id ]) => id);
     let audioMuted = false;
+    let joined = true;
     let screenShareActive = true;
     let videoMuted = false;
     const listeners = new Set();
 
-    for (const [ id, name, color ] of definitions) {
+    for (const [ id, name, color ] of cameraDefinitions) {
         const canvas = document.createElement('canvas');
         const context = canvas.getContext('2d');
         canvas.width = 640;
@@ -46,6 +51,9 @@
                 if (video.srcObject === stream) {
                     video.srcObject = null;
                 }
+            },
+            getTrack() {
+                return stream.getVideoTracks()[0];
             },
             getVideoType() {
                 return 'camera';
@@ -105,6 +113,9 @@
         getSourceName() {
             return screenSourceName;
         },
+        getTrack() {
+            return screenStream.getVideoTracks()[0];
+        },
         getVideoType() {
             return 'desktop';
         },
@@ -117,10 +128,18 @@
         'features/base/participants': {
             activeSpeakers: new Set(order.slice(1)),
             dominantSpeaker: order[0],
-            local: localParticipant,
-            remote
+            local: joined ? localParticipant : undefined,
+            remote: joined ? remote : new Map()
         },
-        'features/base/tracks': [
+        'features/base/tracks': joined ? [
+            ...(options.localVideo ? [ {
+                jitsiTrack: tracks.get(localParticipant.id),
+                local: true,
+                mediaType: 'video',
+                muted: videoMuted,
+                participantId: localParticipant.id,
+                videoType: 'camera'
+            } ] : []),
             ...order.map(id => ({
                 jitsiTrack: tracks.get(id),
                 local: false,
@@ -137,12 +156,15 @@
                 participantId: 'alice',
                 videoType: 'desktop'
             } ] : [])
-        ],
+        ] : [],
         'features/large-video': {
             participantId: screenShareActive ? screenSourceName : order[0]
         },
         'features/video-layout': {
-            remoteScreenShares: screenShareActive ? [ screenSourceName ] : []
+            remoteScreenShares: joined && screenShareActive ? [ screenSourceName ] : []
+        },
+        'features/lobby': {
+            knockingParticipants: joined ? options.knockingParticipants ?? [] : []
         }
     });
 
@@ -154,9 +176,11 @@
         },
         conference: {
             hangup() {
+                joined = false;
+                listeners.forEach(listener => listener());
                 console.info('[mock conference] hangup');
             },
-            isJoined: () => true,
+            isJoined: () => joined,
             isLocalAudioMuted: () => audioMuted,
             isLocalVideoMuted: () => videoMuted,
             toggleAudioMuted() {
@@ -179,6 +203,10 @@
 
     window.__mockJitsi = {
         participants: () => [ localParticipant.name, ...order.map(id => remote.get(id).name) ],
+        join() {
+            joined = true;
+            listeners.forEach(listener => listener());
+        },
         rotateSpeaker() {
             order = [ ...order.slice(1), order[0] ];
             listeners.forEach(listener => listener());

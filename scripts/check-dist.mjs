@@ -4,22 +4,24 @@ import { fileURLToPath } from 'node:url';
 
 const projectRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const packageMetadata = JSON.parse(await readFile(resolve(projectRoot, 'package.json'), 'utf8'));
-const pluginSource = await readFile(resolve(projectRoot, 'src/plugin.ts'), 'utf8');
+const versionSource = await readFile(resolve(projectRoot, 'src/version.ts'), 'utf8');
 const failures = [];
 const bundles = [
-    { filename: 'jitsi-meet-pip.js', maximumSize: 200_000 },
-    { filename: 'jitsi-meet-pip.min.js', maximumSize: 100_000 }
+    { filename: 'jitsi-meet-pip.js', marker: 'JitsiBrowserPiP', maximumSize: 200_000 },
+    { filename: 'jitsi-meet-pip.min.js', marker: 'JitsiBrowserPiP', maximumSize: 100_000 },
+    { filename: 'jitsi-meet-pip-embed.js', marker: 'JitsiBrowserPiPEmbed', maximumSize: 200_000 },
+    { filename: 'jitsi-meet-pip-embed.min.js', marker: 'JitsiBrowserPiPEmbed', maximumSize: 100_000 }
 ];
 const sizes = new Map();
 
-for (const { filename, maximumSize } of bundles) {
+for (const { filename, marker, maximumSize } of bundles) {
     const bundlePath = resolve(projectRoot, 'dist', filename);
     const bundle = await readFile(bundlePath, 'utf8');
     const metadata = await stat(bundlePath);
 
     sizes.set(filename, metadata.size);
 
-    if (!bundle.includes('JitsiBrowserPiP')) {
+    if (!bundle.includes(marker)) {
         failures.push(`${filename}: public global API marker is missing`);
     }
     if (!bundle.includes(`Jitsi Meet Browser PiP v${packageMetadata.version}`)
@@ -41,12 +43,14 @@ for (const { filename, maximumSize } of bundles) {
     }
 }
 
-if (!pluginSource.includes(`PLUGIN_VERSION = '${packageMetadata.version}'`)) {
-    failures.push(`src/plugin.ts: PLUGIN_VERSION does not match package version ${packageMetadata.version}`);
+if (!versionSource.includes(`PLUGIN_VERSION = '${packageMetadata.version}'`)) {
+    failures.push(`src/version.ts: PLUGIN_VERSION does not match package version ${packageMetadata.version}`);
 }
 
-if (sizes.get('jitsi-meet-pip.js') <= sizes.get('jitsi-meet-pip.min.js')) {
-    failures.push('unminified bundle must be larger than the minified bundle');
+for (const name of [ 'jitsi-meet-pip', 'jitsi-meet-pip-embed' ]) {
+    if (sizes.get(`${name}.js`) <= sizes.get(`${name}.min.js`)) {
+        failures.push(`${name}: unminified bundle must be larger than the minified bundle`);
+    }
 }
 
 if (failures.length) {

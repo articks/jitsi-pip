@@ -1,6 +1,7 @@
 export type PiPMode = 'document' | 'video' | 'none';
 
 export interface BrowserPiPConfig {
+    allowedParentOrigins?: string[];
     autoOpen: boolean;
     buttonText: string;
     cameraLabel: string;

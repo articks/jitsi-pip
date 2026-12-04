@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Jitsi Meet PiP — mock conference</title>
+    <style>
+        :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #1e293b; color: #f8fafc; }
+        body { margin: 0; padding: 14px; }
+        h1 { margin: 0; font-size: 16px; }
+        .actions { display: flex; flex-wrap: wrap; gap: 7px; margin: 8px 0; }
+        button { padding: 5px 8px; border: 0; border-radius: 6px; background: #334155; color: #fff; cursor: pointer; font: inherit; }
+        button:disabled { opacity: .45; cursor: default; }
+        canvas { position: fixed; left: -10000px; }
+    </style>
+    <script>
+        const fixtureParent = new URL(location.href);
+        fixtureParent.port = '4173';
+        const fixtureParentAllowed = [ '127.0.0.1', 'localhost' ].includes(location.hostname)
+            && location.port === '4174' && new URLSearchParams(location.search).get('blocked') !== '1';
+
+        window.config = {
+            browserPip: { allowedParentOrigins: fixtureParentAllowed ? [ fixtureParent.origin ] : [] }
+        };
+        window.__mockJitsiOptions = {
+            localVideo: true,
+            knockingParticipants: [ { id: 'guest-1' }, { id: 'guest-2' } ]
+        };
+    </script>
+    <script defer src="mock-jitsi.js"></script>
+    <script defer src="../../dist/jitsi-meet-pip.min.js"></script>
+    <script defer src="iframe-jitsi.js"></script>
+</head>
+<body>
+    <h1>Тестовая конференция</h1>
+    <div class="actions">
+        <button id="iframe-open" type="button">Открыть PiP из панели Jitsi</button>
+        <button id="rotate" type="button">Сменить говорящего</button>
+        <button id="screen" type="button">Вкл./выкл. демонстрацию</button>
+        <button id="leave" type="button">Завершить конференцию</button>
+        <button id="join" type="button" disabled>Начать новую конференцию</button>
+    </div>
+    <output id="iframe-status">Загрузка</output>
+</body>
+</html>

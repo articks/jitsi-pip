@@ -3,12 +3,14 @@ import type {
     JitsiGlobalConfig,
     JitsiHostWindow
 } from './types';
+import { exactWebOrigin } from './iframe/protocol';
 
 export const BUTTON_ID = 'browser-pip';
 
 export const TOOLBAR_ICON = 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22white%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22%3E%3Crect x=%223%22 y=%224%22 width=%2218%22 height=%2216%22 rx=%222%22/%3E%3Crect x=%2212%22 y=%2211%22 width=%227%22 height=%226%22 rx=%221%22 fill=%22white%22 stroke=%22white%22/%3E%3C/svg%3E';
 
 export const DEFAULT_CONFIG: BrowserPiPConfig = {
+    allowedParentOrigins: [],
     autoOpen: true,
     buttonText: 'Картинка в картинке',
     cameraLabel: 'Камера',
@@ -49,8 +51,15 @@ function clampParticipants(value: unknown): number {
     return Math.min(4, Math.max(1, Math.trunc(parsed)));
 }
 
+function normalizeParentOrigins(value: unknown): string[] {
+    return Array.isArray(value)
+        ? [ ...new Set(value.map(exactWebOrigin).filter((origin): origin is string => origin !== undefined)) ]
+        : [];
+}
+
 export function normalizeConfig(config?: Partial<BrowserPiPConfig>): BrowserPiPConfig {
     return {
+        allowedParentOrigins: normalizeParentOrigins(config?.allowedParentOrigins),
         autoOpen: config?.autoOpen ?? DEFAULT_CONFIG.autoOpen,
         buttonText: normalizeLabel(config?.buttonText, DEFAULT_CONFIG.buttonText),
         cameraLabel: normalizeLabel(config?.cameraLabel, DEFAULT_CONFIG.cameraLabel),

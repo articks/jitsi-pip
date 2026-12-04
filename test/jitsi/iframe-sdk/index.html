@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Локальная проверка Jitsi IFrame SDK</title>
+    <style>
+        :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #101827; color: #f8fafc; }
+        body { max-width: 1080px; margin: auto; padding: 20px; }
+        h1 { margin-top: 0; font-size: 24px; }
+        #actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+        button { padding: 8px 12px; border: 0; border-radius: 6px; background: #2563eb; color: #fff; cursor: pointer; font: inherit; }
+        button:disabled { opacity: .5; cursor: default; }
+        a { color: #93c5fd; }
+        dl { display: grid; grid-template-columns: minmax(110px, max-content) 1fr; gap: 4px 10px; }
+        dt { color: #a5b4fc; }
+        dd { margin: 0; overflow-wrap: anywhere; }
+        #conference iframe { width: 100%; height: 58vh; min-height: 340px; border: 0; }
+    </style>
+    <script defer src="https://127.0.0.1:18443/external_api.js"></script>
+    <script defer src="/jitsi-meet-pip-embed.min.js?v=1.3.0"></script>
+    <script defer src="/sdk.js?v=1.3.0"></script>
+</head>
+<body>
+    <main id="sdk-page">
+        <h1>Проверка PiP для Jitsi IFrame SDK</h1>
+        <div id="actions">
+            <button type="button" id="join">Войти</button>
+            <button type="button" id="open-pip" disabled>Открыть PiP</button>
+            <button type="button" id="close-pip" disabled>Закрыть PiP</button>
+            <a id="other-tab-link" href="/?other-tab=1" target="_blank" rel="noopener">Открыть другую вкладку</a>
+        </div>
+        <p>Перед проверкой Auto PiP включите камеру или микрофон в конференции.</p>
+        <dl aria-label="Состояние конференции и PiP">
+            <dt>Связь с iframe</dt><dd id="handshake">false</dd>
+            <dt>Вход в конференцию</dt><dd id="joined">false</dd>
+            <dt>Адаптер готов</dt><dd id="ready">false</dd>
+            <dt>Обработчик Auto PiP</dt><dd id="handlerRegistered">false</dd>
+            <dt>Камера или микрофон захватывают медиа</dt><dd id="captureActive">false</dd>
+            <dt>Событие Auto PiP получено</dt><dd id="eventReceived">false</dd>
+            <dt>Окно PiP открыто</dt><dd id="pipOpen">false</dd>
+            <dt>Открыто автоматически</dt><dd id="automatic">false</dd>
+            <dt>Последняя ошибка</dt><dd id="lastError">—</dd>
+        </dl>
+        <div id="conference"></div>
+    </main>
+    <main id="other-tab" hidden>
+        <h1>Отдельная тестовая вкладка</h1>
+        <p>Проверьте, открылось ли окно PiP после переключения сюда.</p>
+    </main>
+</body>
+</html>

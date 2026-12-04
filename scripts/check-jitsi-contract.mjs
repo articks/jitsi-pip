@@ -20,6 +20,19 @@ const checks = [
         ]
     },
     {
+        file: 'modules/API/external/external_api.js',
+        assertions: [
+            [ /getIFrame\(\)\s*\{\s*return this\._frame/u, 'IFrame SDK must expose its exact iframe to the embed adapter' ],
+            [ /'video-conference-left': 'videoConferenceLeft'/u, 'IFrame SDK must expose the conference-left event' ]
+        ]
+    },
+    {
+        file: 'conference.js',
+        assertions: [
+            [ /isJoined\(\)\s*\{\s*return room && room\.isJoined\(\)/u, 'APP.conference must expose the joined state' ]
+        ]
+    },
+    {
         file: 'react/features/base/app/components/BaseApp.tsx',
         assertions: [
             [ /APP\.store\s*=\s*store/u, 'Redux store must be published as APP.store' ]

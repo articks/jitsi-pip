@@ -18,6 +18,20 @@ Verified contracts:
 
 These are internal Jitsi interfaces. After upgrading Jitsi, run `npm run test:contract`, the browser smoke test, and the `test/jitsi/` integration test.
 
+## IFrame SDK
+
+| Setup | Selected mode |
+| --- | --- |
+| Standalone Jitsi page | Document PiP where supported, with standard Video PiP as fallback |
+| Jitsi iframe directly inside a trusted top-level SDK page | The SDK adapter opens Document PiP after connecting to the iframe and once the user joins |
+| Iframe without a supported, trusted adapter connection | Standard Video PiP inside the iframe if the browser and its permissions policy allow it |
+
+Use the base plugin on the Jitsi page and the adapter on the SDK page. The plugin checks the immediate parent against `config.browserPip.allowedParentOrigins`. The adapter accepts messages from the origin and window of the iframe returned by `api.getIFrame()`. The origin includes the scheme, hostname, and port. Use HTTPS for deployed origins. HTTP loopback is supported for local manual and preview tests. See the [installation example](../README.md#iframe-sdk).
+
+The top-level page needs Document PiP and WebRTC support for the full interface. One local WebRTC connection carries up to five existing video tracks while PiP is open. The original Jitsi connection, media subscriptions, and audio stay in the iframe.
+
+The adapter registers Auto PiP on the SDK page after join when `autoOpen` is enabled. With an allowed parent configured, the plugin delegates Media Session to the top-level page. Turn off Jitsi's built-in browser PiP where present so that the embedded player does not compete for Media Session routing. Chrome and Edge decide whether to dispatch `enterpictureinpicture` based on protocol, active capture or eligible playback, and site permission. Check native tab-switch opening on the deployed origins. A visibility change can close an automatic window on return. A manual open from the SDK page needs a direct click.
+
 ## Browsers
 
 | Capability | Chrome/Edge | Firefox with Document PiP | Safari |
@@ -25,9 +39,9 @@ These are internal Jitsi interfaces. After upgrading Jitsi, run `npm run test:co
 | Multiple participants | Yes | When the API is available | No |
 | Featured speaker or large screen share plus four participant positions | Yes | With Document PiP | No, one video only |
 | Custom controls | Yes | When the API is available | No, system controls |
-| Manual opening | Yes | When the API is available | Yes |
-| Auto PiP | Chrome/Edge 120+, HTTPS, active capture, and site permission | Feature detection | Not guaranteed |
-| Video PiP fallback | Yes | Feature detection | Yes |
+| Manual opening | Yes | When the API is available | When a supported API is available |
+| Auto PiP | Media Session support, HTTPS, active capture, and site permission | Feature detection | Feature detection |
+| Video PiP fallback | Yes | When the standard API is available | When the standard API is available |
 
 Capabilities are selected through feature detection rather than User-Agent matching.
 
@@ -35,7 +49,7 @@ Standalone-window labels do not follow the current Jitsi language. Configure the
 
 ## Limitations
 
-- Jitsi must run as a top-level page; Document PiP is unavailable inside an iframe.
+- The top-level page must call the Document PiP API. For an embedded meeting, this is the SDK page with the adapter.
 - Manual Document PiP requires a secure context, including trusted local HTTP loopback origins.
 - Chromium Auto PiP applies stricter protocol checks and accepts only `https://` or `file://`; `http://localhost` and `http://127.0.0.1` are not eligible.
 - Browser policy or Permissions Policy can disable PiP completely.

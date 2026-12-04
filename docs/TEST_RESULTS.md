@@ -2,7 +2,15 @@
 
 [Русский](TEST_RESULTS.ru.md) | English
 
-Date: September 15, 2026.
+## Version 1.3.0
+
+- The full `npm run check` passed in local Docker. It ran TypeScript, 50 tests, the Jitsi `2.0.11146` contract at `48d96e4`, and the build and standalone checks for all four files.
+- The browser smoke ran against loopback ports `4173` and `4174`, which are different origins. The trusted adapter connected and all five WebRTC video slots received frames. Stopping the simulated share moved the speaker to the upper tile without a duplicate. The mute button in the PiP view updated the mock Jitsi conference across origins.
+- The preview harness simulated the browser's `contentoccluded` callback and return to the tab. It verified automatic open and close, suppression after dismissal, and reopening by hand. Untrusted parents and removal of the adapter left the iframe in Video PiP mode.
+- A manual native window request succeeded in the in-app browser, which closes the secondary window immediately. Native tab-change dispatch over HTTPS with real capture and site permission remains a separate verification. The HTTP preview uses real messaging and WebRTC, but substitutes the window and browser callbacks.
+- The [local Docker SDK fixture](../test/jitsi/README.md#iframe-sdk-on-two-https-origins) served Jitsi `stable-11509-1` on port `18443` and the SDK page on `18444`, both over HTTPS. Both served bundles matched `dist/`; the local BOSH endpoint opened an XMPP session and Jicofo registered the video bridge.
+
+## Version 1.2.14 (September 15, 2026)
 
 ## Automated checks
 

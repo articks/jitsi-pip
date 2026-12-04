@@ -39,7 +39,7 @@ The stack uses relative BOSH and disables XMPP WebSocket. `http://127.0.0.1:1800
 5. If no prompt appears, return to Jitsi. The plugin displays a diagnostic for the missing condition.
 6. Permission can be enabled manually through the site controls next to the address bar: Automatic Picture-in-Picture → Allow.
 
-After updating the plugin, fully reload the room. The test page loads `jitsi-meet-pip.min.js?v=1.2.14`, because Jitsi Nginx caches files under `/libs/` for one year.
+After updating the plugin, fully reload the room. The test page loads `jitsi-meet-pip.min.js?v=1.3.0`, because Jitsi Nginx caches files under `/libs/` for one year.
 
 Inspect readiness in the page console:
 
@@ -48,11 +48,35 @@ JitsiBrowserPiP.version
 JitsiBrowserPiP.getState().autoPiP
 ```
 
-Before switching tabs, expect `version === "1.2.14"`, `protocolEligible === true`, `secureContext === true`, `handlerRegistered === true`, `captureActive === true`, and `ready === true`.
+Before switching tabs, expect `version === "1.3.0"`, `protocolEligible === true`, `secureContext === true`, `handlerRegistered === true`, `captureActive === true`, and `ready === true`.
 
-## PiP 1.2.14 window verification
+## IFrame SDK on two HTTPS origins
 
-1. Fully reload the room and confirm `JitsiBrowserPiP.version === "1.2.14"`.
+This fixture runs the real Jitsi room on `https://127.0.0.1:18443` and the IFrame SDK page on `https://127.0.0.1:18444`. Different ports make these separate origins. The fixture uses `test/jitsi/.env` and the local certificate described above, both built PiP bundles from `dist/`, and the locally available `stable-11509-1` Jitsi and `nginx:1.30.4-alpine` images. It has a separate Docker project and config directory. It cannot run alongside the standalone test stack because they share the Jitsi port bindings.
+
+From the plugin repository root:
+
+```bash
+pip_sdk_compose() {
+  PIP_PROJECT_DIR="$PWD" CONFIG="$PWD/test/jitsi/config/iframe-sdk" \
+    JITSI_IMAGE_VERSION=stable-11509-1 docker compose \
+    --project-name jitsi-meet-pip-iframe --env-file test/jitsi/.env \
+    -f ../jitsi-meet-docker-master/docker-compose.yml \
+    -f test/jitsi/override.yml -f test/jitsi/iframe-sdk/compose.yml "$@"
+}
+pip_sdk_compose up -d --pull never web prosody jicofo jvb sdk
+```
+
+Adjust the path to the adjacent Docker checkout if it has a different name. To stop only the SDK test stack, run `pip_sdk_compose down` in the same shell from the plugin root.
+
+1. Open [the SDK page](https://127.0.0.1:18444/) in a regular desktop Chrome window. The browser must trust the local certificate on both origins. Click **Войти** (Join).
+2. In the embedded meeting, enable the camera or microphone and grant capture permission. Confirm the page reports `true` for the iframe connection, adapter readiness, Auto PiP handler, and capture.
+3. Switch to another tab. The **Открыть другую вкладку** link opens a blank test tab. If Chrome asks for Automatic Picture-in-Picture permission, allow it for the **SDK page** (`18444`) and retry if needed.
+4. On return, **Событие Auto PiP получено** shows whether Chrome delivered the event. If `false`, the browser did not hand off an automatic opening. If `true` but the window failed to open, check **Последняя ошибка**. A window that did open automatically closes on return to the SDK tab by default.
+
+## PiP window verification
+
+1. Fully reload the room and confirm `JitsiBrowserPiP.version === "1.3.0"`.
 2. Open PiP without screen sharing. Confirm the active remote speaker is in the large upper tile and is absent from the lower grid; if their camera is disabled, the large tile must show an avatar or initials.
 3. With one or three real cards, confirm the unused position contains only a participant icon; the final grid must contain two or four positions.
 4. Share another window, the whole screen, or a tab, locally or remotely. The share must replace the active speaker in the upper half above the participant grid.
