@@ -1,4 +1,5 @@
-import { BUTTON_ID, reconcileToolbarButtons } from './config';
+import { BUTTON_ID, reconcileToolbarButtons, syncToolbarButtonInConfig } from './config';
+import type { ToolbarButtonConfig } from './config';
 import { DocumentPiPView } from './document-pip-view';
 import type { DocumentPiPViewState } from './document-pip-view';
 import { IframePiPClient } from './iframe/client';
@@ -79,6 +80,7 @@ export class JitsiMeetPiPPlugin {
     private closingFallbackProgrammatically = false;
     private hiddenSinceLastAutoPiP = false;
     private iframeBridge?: IframePiPClient;
+    private iframeToolbarButtonHidden = false;
     private localCaptureActive = false;
     private mediaSessionActions = new Set<string>();
     private pending = false;
@@ -162,6 +164,7 @@ export class JitsiMeetPiPPlugin {
                     case 'hangup': this.hangup(); break;
                     }
                 },
+                setToolbarButtonHidden: hidden => this.setIframeToolbarButtonHidden(hidden),
                 showError: message => this.showMessage(message)
             });
         }
@@ -361,7 +364,7 @@ export class JitsiMeetPiPPlugin {
         const original = this.apiOriginalNotify;
 
         api.notifyToolbarButtonClicked = function notifyToolbarButtonClicked(key, preventExecution) {
-            if (key === BUTTON_ID) {
+            if (key === BUTTON_ID && !plugin.iframeToolbarButtonHidden) {
                 // requestWindow()/requestPictureInPicture() must be invoked in this synchronous click stack.
                 void plugin.openInternal(false);
             }
@@ -766,12 +769,37 @@ export class JitsiMeetPiPPlugin {
         }
     }
 
+    private getToolbarButtonConfig(): ToolbarButtonConfig {
+        return {
+            buttonText: this.config.buttonText,
+            showToolbarButton: this.config.showToolbarButton && !this.iframeToolbarButtonHidden
+        };
+    }
+
+    private setIframeToolbarButtonHidden(hidden: boolean): void {
+        if (this.destroyed || hidden === this.iframeToolbarButtonHidden) {
+            return;
+        }
+
+        this.iframeToolbarButtonHidden = hidden;
+        const config = this.getToolbarButtonConfig();
+
+        try {
+            if (this.host.config) {
+                syncToolbarButtonInConfig(this.host.config, config);
+            }
+            this.syncToolbarButtonInStore(config);
+        } catch (error) {
+            this.log('warn', 'Unable to update the iframe toolbar button', error);
+        }
+    }
+
     /**
      * Jitsi loads config.js asynchronously and can replace window.config after
      * the standalone script has configured its custom button. Reapply the
      * toolbar setting in Redux without changing any other custom buttons.
      */
-    private syncToolbarButtonInStore(): void {
+    private syncToolbarButtonInStore(config = this.getToolbarButtonConfig()): void {
         const store = this.store;
 
         if (!store?.dispatch || this.toolbarSyncing) {
@@ -786,7 +814,7 @@ export class JitsiMeetPiPPlugin {
             ? (currentConfig as { customToolbarButtons: JitsiCustomToolbarButton[] }).customToolbarButtons
             : [];
 
-        const customToolbarButtons = reconcileToolbarButtons(currentButtons, this.config);
+        const customToolbarButtons = reconcileToolbarButtons(currentButtons, config);
 
         if (customToolbarButtons === currentButtons) {
             return;

@@ -1,11 +1,20 @@
 (() => {
     const get = id => document.getElementById(id);
+    const params = new URLSearchParams(location.search);
 
-    if (new URLSearchParams(location.search).get('other-tab') === '1') {
+    if (params.get('other-tab') === '1') {
         get('sdk-page').hidden = true;
         get('other-tab').hidden = false;
         return;
     }
+
+    const hideToolbar = params.get('hide-toolbar') === '1';
+    const customConfig = hideToolbar ? { browserPip: { showToolbarButton: false } } : undefined;
+
+    get(hideToolbar ? 'hide-toolbar' : 'default-toolbar').setAttribute('aria-current', 'page');
+    get('toolbar-mode').textContent = hideToolbar
+        ? 'Режим без кнопки PiP в панели Jitsi'
+        : 'Стандартный режим кнопки PiP в панели Jitsi';
 
     const show = (id, value) => {
         const element = get(id);
@@ -62,7 +71,9 @@
                     pip: { enableBrowserPiP: false }
                 }
             });
-            pip = window.JitsiBrowserPiPEmbed.attach(api);
+            pip = window.JitsiBrowserPiPEmbed.attach(api, {
+                showToolbarButton: customConfig?.browserPip?.showToolbarButton
+            });
             api.addListener('videoConferenceJoined', () => {
                 joined = true;
                 render();

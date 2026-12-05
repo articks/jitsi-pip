@@ -13,7 +13,7 @@ Standalone-плагин для Jitsi Meet, который открывает о�
 Для production скопируйте `dist/jitsi-meet-pip.min.js` в доступный Jitsi каталог, например `/usr/share/jitsi-meet/libs/`, и добавьте в `plugin.head.html`:
 
 ```html
-<script src="/libs/jitsi-meet-pip.min.js?v=1.3.1"></script>
+<script src="/libs/jitsi-meet-pip.min.js?v=1.3.2"></script>
 ```
 
 `plugin.head.html` штатного Jitsi 2.0.11146 подключается после `app.bundle.min.js`. Плагин сначала добавляет кнопку в глобальный `config.customToolbarButtons`, а после появления `APP.store` синхронизирует её с Redux-конфигурацией. Это сохраняет кнопку даже при асинхронной повторной загрузке `config.js` самим Jitsi.
@@ -74,7 +74,7 @@ config.browserPip = {
            allowedParentOrigins: ['https://portal.example.com']
        };
    </script>
-   <script src="/libs/jitsi-meet-pip.min.js?v=1.3.1"></script>
+   <script src="/libs/jitsi-meet-pip.min.js?v=1.3.2"></script>
    ```
 
 2. На странице с SDK загрузите `dist/jitsi-meet-pip-embed.min.js` из ресурсов своего сайта или доверенного Jitsi. Обе сборки плагина должны быть одной версии. После создания `JitsiMeetExternalAPI` вызовите `JitsiBrowserPiPEmbed.attach(api)`.
@@ -83,7 +83,7 @@ config.browserPip = {
    <div id="conference"></div>
    <button id="open-pip" type="button">Картинка в картинке</button>
    <script src="https://meet.example.com/external_api.js"></script>
-   <script src="/assets/jitsi-meet-pip-embed.min.js?v=1.3.1"></script>
+   <script src="/assets/jitsi-meet-pip-embed.min.js?v=1.3.2"></script>
    <script>
        const api = new JitsiMeetExternalAPI('meet.example.com', {
            roomName: 'ExampleRoom',
@@ -108,6 +108,19 @@ config.browserPip = {
 `pip.getState().connected` показывает, что установлена доверенная связь. `ready` становится `true` после входа в конференцию. Вызовите `pip.close()`, чтобы закрыть окно, и `pip.destroy()` перед `api.dispose()`. Звонок и звук остаются в исходном iframe. Пока PiP открыт, один локальный WebRTC-канал передаёт в окно выбранные видеодорожки, уже доступные Jitsi. Подписки конференции на медиа сохраняются. Обе стороны проверяют origin, окно-отправитель и идентификаторы сессии.
 
 При `autoOpen: true` обработчик Media Session регистрируется на странице SDK после входа пользователя в конференцию. В Chrome и Edge проверяйте автоматическое открытие при смене вкладки по HTTPS с активной камерой или микрофоном и разрешением «Автоматическая картинка в картинке» для сайта SDK. Окно откроется, когда браузер пришлёт `enterpictureinpicture`. `closeAutoOnReturn` закрывает автоматически открытое окно при возврате на вкладку. Доставку нативного события проверьте на ваших origin. См. [совместимость IFrame SDK](docs/COMPATIBILITY.ru.md#iframe-sdk).
+
+### Скрытие кнопки PiP в одном iframe
+
+Передайте настройку конкретной встречи при первом подключении адаптера:
+
+```js
+const customConfig = { browserPip: { showToolbarButton: false } };
+const pip = JitsiBrowserPiPEmbed.attach(api, {
+    showToolbarButton: customConfig.browserPip?.showToolbarButton
+});
+```
+
+Только `false` скрывает кнопку после подключения доверенного адаптера. Остальные встречи сохраняют настройку Jitsi. Если сервер уже скрыл кнопку, адаптер не может показать её снова. Auto PiP и `pip.open()` не меняются. Флаг передаётся адаптером, не через `configOverwrite` Jitsi. Для этого нужны обе сборки с поддержкой настройки.
 
 ## Подписи и локализация
 

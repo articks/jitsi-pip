@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { BUTTON_ID, DEFAULT_CONFIG } from '../src/config';
+import { BUTTON_ID, DEFAULT_CONFIG, prepareJitsiConfig } from '../src/config';
+import { BRIDGE_CHANNEL } from '../src/iframe/protocol';
 import { isAutoPiPProtocolEligible, JitsiMeetPiPPlugin } from '../src/plugin';
 import type {
     DocumentPictureInPictureController,
     JitsiApi,
+    JitsiGlobalConfig,
     JitsiHostWindow,
     JitsiParticipant,
     JitsiReduxState,
@@ -553,6 +555,66 @@ describe('JitsiMeetPiPPlugin', () => {
 
         expect(store.getState()['features/base/config']).toEqual(config);
         plugin.destroy();
+    });
+
+    it.each([ true, false ])('applies the iframe preference before Redux is ready (server button: %s)', showToolbarButton => {
+        const frame = document.createElement('iframe');
+
+        document.body.append(frame);
+        const host = frame.contentWindow as unknown as JitsiHostWindow;
+        const parentOrigin = 'https://portal.example.test';
+        const other = { icon: '/existing.svg', id: 'existing', text: 'Existing' };
+        const previousButton = { icon: '/pip.svg', id: BUTTON_ID, text: 'PiP' };
+        const oldConfig = { customToolbarButtons: [ other, previousButton ], toolbarButtons: [ 'microphone' ] };
+        const state = conferenceState([]);
+        const store = createStore({ ...state, 'features/base/config': oldConfig });
+        const getIds = (config?: JitsiGlobalConfig) => config?.customToolbarButtons?.map(button => button.id);
+        const reduxIds = () => getIds(store.getState()['features/base/config'] as JitsiGlobalConfig);
+        const send = (type: 'hello' | 'detach', connection: string, origin = parentOrigin) => {
+            host.dispatchEvent(new MessageEvent('message', {
+                data: { channel: BRIDGE_CHANNEL, connection, protocol: 1, type,
+                    ...(type === 'hello' ? { showToolbarButton: false } : {}) },
+                origin,
+                source: host.parent
+            }));
+        };
+
+        host.config = {
+            browserPip: { allowedParentOrigins: [ parentOrigin ], showToolbarButton },
+            customToolbarButtons: [ other ]
+        };
+        Object.defineProperty(host, 'RTCPeerConnection', { configurable: true, value: vi.fn() });
+        vi.spyOn(host.HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+        vi.spyOn(host.HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+        const plugin = new JitsiMeetPiPPlugin(host, prepareJitsiConfig(host));
+        const originalIds = showToolbarButton ? [ 'existing', BUTTON_ID ] : [ 'existing' ];
+
+        vi.useFakeTimers();
+        try {
+            plugin.start();
+            expect(getIds(host.config)).toEqual(originalIds);
+            send('hello', 'trusted', 'https://another.example.test');
+            expect(getIds(host.config)).toEqual(originalIds);
+            send('hello', 'trusted');
+            expect(getIds(host.config)).toEqual([ 'existing' ]);
+
+            host.APP = { API: { notifyToolbarButtonClicked: vi.fn() }, conference: {}, store };
+            vi.advanceTimersByTime(60);
+            expect(reduxIds()).toEqual([ 'existing' ]);
+            expect(host.config.browserPip?.showToolbarButton).toBe(showToolbarButton);
+
+            store.setState({ ...state, 'features/base/config': oldConfig });
+            expect(reduxIds()).toEqual([ 'existing' ]);
+            send('detach', 'previous');
+            expect(reduxIds()).toEqual([ 'existing' ]);
+            send('detach', 'trusted');
+            expect(reduxIds()).toEqual(originalIds);
+            expect(getIds(host.config)).toEqual(originalIds);
+        } finally {
+            plugin.destroy();
+            frame.remove();
+            vi.useRealTimers();
+        }
     });
 
     it('updates conference controls from the PiP document', async () => {

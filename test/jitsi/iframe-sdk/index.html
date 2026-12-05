@@ -18,12 +18,17 @@
         #conference iframe { width: 100%; height: 58vh; min-height: 340px; border: 0; }
     </style>
     <script defer src="https://127.0.0.1:18443/external_api.js"></script>
-    <script defer src="/jitsi-meet-pip-embed.min.js?v=1.3.1"></script>
-    <script defer src="/sdk.js?v=1.3.1"></script>
+    <script defer src="/jitsi-meet-pip-embed.min.js?v=1.3.2"></script>
+    <script defer src="/sdk.js?v=1.3.2"></script>
 </head>
 <body>
     <main id="sdk-page">
         <h1>Проверка PiP для Jitsi IFrame SDK</h1>
+        <nav aria-label="Режим кнопки PiP в панели Jitsi">
+            <a id="default-toolbar" href="/">Обычный режим</a> ·
+            <a id="hide-toolbar" href="/?hide-toolbar=1">Скрыть кнопку PiP в Jitsi</a>
+        </nav>
+        <p id="toolbar-mode"></p>
         <div id="actions">
             <button type="button" id="join">Войти</button>
             <button type="button" id="open-pip" disabled>Открыть PiP</button>

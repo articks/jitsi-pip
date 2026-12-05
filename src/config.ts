@@ -90,9 +90,11 @@ export function normalizeConfig(config?: Partial<BrowserPiPConfig>): BrowserPiPC
     };
 }
 
+export type ToolbarButtonConfig = Pick<BrowserPiPConfig, 'buttonText' | 'showToolbarButton'>;
+
 export function reconcileToolbarButtons(
         buttons: JitsiCustomToolbarButton[],
-        config: BrowserPiPConfig
+        config: ToolbarButtonConfig
 ): JitsiCustomToolbarButton[] {
     const hasPiPButton = buttons.some(button => button.id === BUTTON_ID);
 
@@ -110,6 +112,17 @@ export function reconcileToolbarButtons(
     ];
 }
 
+export function syncToolbarButtonInConfig(root: JitsiGlobalConfig, config: ToolbarButtonConfig): void {
+    const currentButtons = Array.isArray(root.customToolbarButtons)
+        ? root.customToolbarButtons
+        : [];
+    const buttons = reconcileToolbarButtons(currentButtons, config);
+
+    if (buttons !== currentButtons) {
+        root.customToolbarButtons = buttons;
+    }
+}
+
 /**
  * Applies the plugin's toolbar setting before Jitsi consumes its global config.
  */
@@ -120,17 +133,8 @@ export function prepareJitsiConfig(host: JitsiHostWindow): BrowserPiPConfig {
     host.config = root;
     root.browserPip = normalized;
 
-    if (!normalized.enabled) {
-        return normalized;
-    }
-
-    const currentButtons = Array.isArray(root.customToolbarButtons)
-        ? root.customToolbarButtons
-        : [];
-    const buttons = reconcileToolbarButtons(currentButtons, normalized);
-
-    if (buttons !== currentButtons) {
-        root.customToolbarButtons = buttons;
+    if (normalized.enabled) {
+        syncToolbarButtonInConfig(root, normalized);
     }
 
     return normalized;

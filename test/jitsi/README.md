@@ -39,7 +39,7 @@ The stack uses relative BOSH and disables XMPP WebSocket. `http://127.0.0.1:1800
 5. If no prompt appears, return to Jitsi. The plugin displays a diagnostic for the missing condition.
 6. Permission can be enabled manually through the site controls next to the address bar: Automatic Picture-in-Picture → Allow.
 
-After updating the plugin, fully reload the room. The test page loads `jitsi-meet-pip.min.js?v=1.3.1`, because Jitsi Nginx caches files under `/libs/` for one year.
+After updating the plugin, fully reload the room. The test page loads `jitsi-meet-pip.min.js?v=1.3.2`, because Jitsi Nginx caches files under `/libs/` for one year.
 
 Inspect readiness in the page console:
 
@@ -48,7 +48,7 @@ JitsiBrowserPiP.version
 JitsiBrowserPiP.getState().autoPiP
 ```
 
-Before switching tabs, expect `version === "1.3.1"`, `protocolEligible === true`, `secureContext === true`, `handlerRegistered === true`, `captureActive === true`, and `ready === true`.
+Before switching tabs, expect `version === "1.3.2"`, `protocolEligible === true`, `secureContext === true`, `handlerRegistered === true`, `captureActive === true`, and `ready === true`.
 
 To check Auto PiP without the toolbar button, set `showToolbarButton: false` in `plugin.head.html` and reload the room. The plugin button should be absent from the toolbar and More actions menu, while Auto PiP readiness stays unchanged.
 
@@ -76,9 +76,11 @@ Adjust the path to the adjacent Docker checkout if it has a different name. To s
 3. Switch to another tab. The **Открыть другую вкладку** link opens a blank test tab. If Chrome asks for Automatic Picture-in-Picture permission, allow it for the **SDK page** (`18444`) and retry if needed.
 4. On return, **Событие Auto PiP получено** shows whether Chrome delivered the event. If `false`, the browser did not hand off an automatic opening. If `true` but the window failed to open, check **Последняя ошибка**. A window that did open automatically closes on return to the SDK tab by default.
 
+To compare toolbar visibility, first join from [the default SDK page](https://127.0.0.1:18444/) and check that the Jitsi button is present. Leave, then join from [the SDK page with a hidden button](https://127.0.0.1:18444/?hide-toolbar=1). Once the adapter connects, the plugin button should be absent both from the toolbar and the More actions menu. Other controls, the external **Открыть PiP** button, and the Auto PiP checks above are unchanged.
+
 ## PiP window verification
 
-1. Fully reload the room and confirm `JitsiBrowserPiP.version === "1.3.1"`.
+1. Fully reload the room and confirm `JitsiBrowserPiP.version === "1.3.2"`.
 2. Open PiP without screen sharing. Confirm the active remote speaker is in the large upper tile and is absent from the lower grid; if their camera is disabled, the large tile must show an avatar or initials.
 3. With one or three real cards, confirm the unused position contains only a participant icon; the final grid must contain two or four positions.
 4. Share another window, the whole screen, or a tab, locally or remotely. The share must replace the active speaker in the upper half above the participant grid.

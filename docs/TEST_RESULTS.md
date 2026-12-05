@@ -2,6 +2,12 @@
 
 [Русский](TEST_RESULTS.ru.md) | English
 
+## Version 1.3.2
+
+- `npm run check` passed in a local Docker container without network access: 58 tests, both entry points and their minified builds, and the Jitsi `2.0.11146` compatibility contract. The same contract also passed against `stable/jitsi-meet_11509`.
+- Tests exercised two SDK iframes from the same origin. Only the opted-out frame removed `browser-pip`, including after a config update. Early handshakes, untrusted messages, and disconnects were checked. Existing Auto PiP tests passed, and the iframe status retained its original `autoOpen` setting.
+- The local HTTPS fixture served both new bundles byte-for-byte. The default SDK URL forwards no override, and `?hide-toolbar=1` forwards only `showToolbarButton: false`. Native tab-switch opening remains a browser smoke test.
+
 ## Version 1.3.1
 
 - `npm run check` passed: 54 tests, the Jitsi `2.0.11146` compatibility contract, and checks for all four bundles. The same contract also passed against `stable/jitsi-meet_11509`.

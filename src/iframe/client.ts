@@ -14,6 +14,7 @@ interface IframeClientSource {
     getStatus(): IframeStatus;
     getViewState(): DocumentPiPViewState;
     runControl(action: IframeControl): void;
+    setToolbarButtonHidden(hidden: boolean): void;
     showError(message: string): void;
 }
 
@@ -164,6 +165,7 @@ export class IframePiPClient {
         this.connection = undefined;
         this.statusKey = undefined;
         this.close();
+        this.source.setToolbarButtonHidden(false);
     };
 
     private readonly onMessage = (event: MessageEvent): void => {
@@ -186,6 +188,7 @@ export class IframePiPClient {
                 this.connection = { id: message.connection, origin: event.origin };
                 this.statusKey = undefined;
             }
+            this.source.setToolbarButtonHidden(message.showToolbarButton === false);
             this.update();
             return;
         }
@@ -199,6 +202,7 @@ export class IframePiPClient {
             this.connection = undefined;
             this.statusKey = undefined;
             this.close();
+            this.source.setToolbarButtonHidden(false);
             break;
         case 'opened':
             if (this.source.getStatus().joined) {

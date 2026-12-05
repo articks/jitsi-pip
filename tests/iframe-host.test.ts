@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { DEFAULT_CONFIG } from '../src/config';
+import { BUTTON_ID, DEFAULT_CONFIG } from '../src/config';
 import { IframePiPHost } from '../src/iframe/host';
-import { BRIDGE_CHANNEL } from '../src/iframe/protocol';
+import type { IFrameSdkApi } from '../src/iframe/host';
+import { BRIDGE_CHANNEL, readIframeMessage } from '../src/iframe/protocol';
 import type { IframeStatus } from '../src/iframe/protocol';
 import { JitsiMeetPiPPlugin } from '../src/plugin';
-import type { JitsiHostWindow } from '../src/types';
+import type { JitsiGlobalConfig, JitsiHostWindow, JitsiStore } from '../src/types';
 
 const MEET_ORIGIN = 'https://meet.example.test:8443';
 const SESSION_EVENT = 'enterpictureinpicture';
@@ -93,28 +94,19 @@ function sendMessage(target: Window, source: Window, origin: string, message: Re
     }));
 }
 
-function makeHost() {
+type AttachHost = (api: IFrameSdkApi) => IframePiPHost;
+
+function makeAttachment(attach?: AttachHost) {
     const top = window as unknown as JitsiHostWindow;
     const frame = makeFrame();
     const post = vi.spyOn(frame.contentWindow!, 'postMessage').mockImplementation(() => undefined);
-    const mediaSession = makeMediaSession();
-    const pip = makePiPWindow();
-    const requestWindow = vi.fn<() => Promise<Window>>().mockResolvedValue(pip.window);
-    const closePeer = vi.fn();
     const listeners = new Map<string, () => void>();
     const api = {
         addListener: vi.fn((event: string, handler: () => void) => listeners.set(event, handler)),
         getIFrame: () => frame,
         removeListener: vi.fn((event: string) => listeners.delete(event))
     };
-
-    override(top, 'documentPictureInPicture', { requestWindow });
-    override(top, 'RTCPeerConnection', class {
-        close = closePeer;
-    });
-    override(top.navigator, 'mediaSession', mediaSession);
-
-    const host = new IframePiPHost(top, frame, api);
+    const host = attach ? attach(api) : new IframePiPHost(top, frame, api);
     const connection = post.mock.calls.find(([ message ]) => message.type === 'hello')?.[0].connection as string;
 
     cleanups.push(() => host.destroy());
@@ -127,7 +119,55 @@ function makeHost() {
         receive({ lang: 'en', labels: { windowTitle: 'Embedded PiP' }, status: { ...JOINED, ...changes }, type: 'status' });
     }
 
-    return { api, closePeer, connection, frame, host, listeners, mediaSession, pip, post, receive, requestWindow, status };
+    return { api, connection, frame, host, listeners, post, receive, status };
+}
+
+function makeHost(attach?: AttachHost) {
+    const top = window as unknown as JitsiHostWindow;
+    const mediaSession = makeMediaSession();
+    const pip = makePiPWindow();
+    const requestWindow = vi.fn<() => Promise<Window>>().mockResolvedValue(pip.window);
+    const closePeer = vi.fn();
+
+    override(top, 'documentPictureInPicture', { requestWindow });
+    override(top, 'RTCPeerConnection', class {
+        close = closePeer;
+    });
+    override(top.navigator, 'mediaSession', mediaSession);
+
+    return { ...makeAttachment(attach), closePeer, mediaSession, pip, requestWindow };
+}
+
+function startEmbeddedPlugin(frame: HTMLIFrameElement, autoOpen: boolean) {
+    const child = frame.contentWindow as unknown as JitsiHostWindow;
+    const listeners = new Set<() => void>();
+    const existing = { icon: '/existing.svg', id: 'existing', text: 'Existing' };
+    let toolbarConfig: JitsiGlobalConfig = { customToolbarButtons: [ existing ] };
+    const store: JitsiStore = {
+        dispatch: action => {
+            toolbarConfig = { ...toolbarConfig, ...action.config };
+            listeners.forEach(listener => listener());
+        },
+        getState: () => ({ 'features/base/config': toolbarConfig }),
+        subscribe: listener => {
+            listeners.add(listener);
+            return () => listeners.delete(listener);
+        }
+    };
+    const parentOrigin = child.parent.location.origin;
+    const plugin = new JitsiMeetPiPPlugin(child, { ...DEFAULT_CONFIG, allowedParentOrigins: [ parentOrigin ], autoOpen });
+
+    override(child, 'RTCPeerConnection', class {});
+    override(child, 'APP', { API: {}, conference: { isJoined: () => true }, store });
+    vi.spyOn(child.HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+    vi.spyOn(child.HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+    cleanups.push(() => plugin.destroy());
+    plugin.start();
+
+    return {
+        buttonIds: () => toolbarConfig.customToolbarButtons?.map(button => button.id),
+        receive: (message: Record<string, unknown>, origin = parentOrigin) => sendMessage(child, child.parent, origin, message)
+    };
 }
 
 afterEach(() => {
@@ -136,6 +176,70 @@ afterEach(() => {
 });
 
 describe('IFrame SDK PiP integration', () => {
+    it('sends the toolbar override only to its iframe and preserves Auto PiP preferences', async () => {
+        await import('../src/iframe/index');
+
+        const embed = Reflect.get(window, 'JitsiBrowserPiPEmbed') as {
+            attach: (api: IFrameSdkApi, options?: { showToolbarButton?: boolean; }) => IframePiPHost;
+        };
+        const hidden = makeHost(api => embed.attach(api, { showToolbarButton: false }));
+        const visible = makeAttachment(api => embed.attach(api));
+        const parentPost = vi.spyOn(hidden.frame.contentWindow!.parent, 'postMessage').mockImplementation(() => undefined);
+        const hiddenPlugin = startEmbeddedPlugin(hidden.frame, true);
+        const visiblePlugin = startEmbeddedPlugin(visible.frame, false);
+
+        function hello(fixture: ReturnType<typeof makeAttachment>): Record<string, unknown> {
+            const lastCall = fixture.post.mock.calls[fixture.post.mock.calls.length - 1];
+
+            expect(lastCall[1]).toBe(MEET_ORIGIN);
+            expect(lastCall[0]).toMatchObject({ connection: fixture.connection, type: 'hello' });
+            return lastCall[0];
+        }
+
+        expect(hidden.connection).not.toBe(visible.connection);
+        const hiddenHello = hello(hidden);
+        const visibleHello = hello(visible);
+
+        expect(hiddenHello).toHaveProperty('showToolbarButton', false);
+        expect(visibleHello).not.toHaveProperty('showToolbarButton');
+        expect(hiddenPlugin.buttonIds()).toEqual([ 'existing', BUTTON_ID ]);
+        expect(visiblePlugin.buttonIds()).toEqual([ 'existing', BUTTON_ID ]);
+
+        hiddenPlugin.receive(hiddenHello, `${window.location.origin}:8443`);
+        expect(hiddenPlugin.buttonIds()).toEqual([ 'existing', BUTTON_ID ]);
+        hiddenPlugin.receive(hiddenHello);
+        visiblePlugin.receive(visibleHello);
+
+        expect(hiddenPlugin.buttonIds()).toEqual([ 'existing' ]);
+        expect(visiblePlugin.buttonIds()).toEqual([ 'existing', BUTTON_ID ]);
+        expect(parentPost).toHaveBeenCalledWith(expect.objectContaining({
+            connection: hidden.connection, status: expect.objectContaining({ autoOpen: true }), type: 'status'
+        }), window.location.origin);
+        expect(parentPost).toHaveBeenCalledWith(expect.objectContaining({
+            connection: visible.connection, status: expect.objectContaining({ autoOpen: false }), type: 'status'
+        }), window.location.origin);
+
+        const visibleMessages = visible.post.mock.calls.length;
+
+        hidden.receive({ type: 'available' });
+        expect(hello(hidden)).toHaveProperty('showToolbarButton', false);
+        expect(visible.post).toHaveBeenCalledTimes(visibleMessages);
+        hiddenPlugin.receive(hello(hidden));
+        expect(hiddenPlugin.buttonIds()).toEqual([ 'existing' ]);
+        expect(visiblePlugin.buttonIds()).toEqual([ 'existing', BUTTON_ID ]);
+    });
+
+    it('decodes an explicit false toolbar flag without changing the existing hello envelope', () => {
+        const hello = { connection: 'test-connection', type: 'hello' };
+        const envelope = { ...hello, channel: BRIDGE_CHANNEL, protocol: 1 };
+
+        expect(readIframeMessage({ ...envelope, showToolbarButton: false }))
+            .toEqual({ ...hello, showToolbarButton: false });
+        for (const value of [ undefined, true, 'false', null, 0, {} ]) {
+            expect(readIframeMessage({ ...envelope, showToolbarButton: value })).toEqual(hello);
+        }
+    });
+
     it('authenticates origin, frame source and connection before accepting any status', async () => {
         const fixture = makeHost();
         const sibling = makeFrame();

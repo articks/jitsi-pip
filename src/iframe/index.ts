@@ -2,11 +2,11 @@ import type { JitsiHostWindow } from '../types';
 import { PLUGIN_VERSION } from '../version';
 
 import { IframePiPHost } from './host';
-import type { IFrameSdkApi } from './host';
+import type { IframePiPAttachOptions, IFrameSdkApi } from './host';
 
 type EmbedWindow = JitsiHostWindow & {
     JitsiBrowserPiPEmbed?: {
-        attach: (api: IFrameSdkApi) => IframePiPHost;
+        attach: (api: IFrameSdkApi, options?: IframePiPAttachOptions) => IframePiPHost;
         version: string;
     };
 };
@@ -17,7 +17,7 @@ if (typeof window !== 'undefined') {
     const host = window as EmbedWindow;
 
     host.JitsiBrowserPiPEmbed ??= {
-        attach: api => {
+        attach: (api, options) => {
             const frame = api.getIFrame();
             const existing = attachments.get(frame);
 
@@ -25,7 +25,7 @@ if (typeof window !== 'undefined') {
                 return existing;
             }
 
-            const attachment = new IframePiPHost(host, frame, api);
+            const attachment = new IframePiPHost(host, frame, api, options);
 
             attachments.set(frame, attachment);
             return attachment;

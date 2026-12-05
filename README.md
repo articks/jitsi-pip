@@ -13,7 +13,7 @@ The plugin is developed and tested against Jitsi Meet `2.0.11146` (`stable/jitsi
 For production, copy `dist/jitsi-meet-pip.min.js` to a directory served by Jitsi, such as `/usr/share/jitsi-meet/libs/`, and add this to `plugin.head.html`:
 
 ```html
-<script src="/libs/jitsi-meet-pip.min.js?v=1.3.1"></script>
+<script src="/libs/jitsi-meet-pip.min.js?v=1.3.2"></script>
 ```
 
 The stock Jitsi Meet 2.0.11146 `plugin.head.html` is included after `app.bundle.min.js`. The plugin first adds its button to the global `config.customToolbarButtons` array and synchronizes it with the Redux configuration after `APP.store` becomes available. This keeps the button registered even when Jitsi asynchronously reloads `config.js`.
@@ -74,7 +74,7 @@ The plugin chooses the mode automatically. A Jitsi tab uses the standalone bundl
            allowedParentOrigins: ['https://portal.example.com']
        };
    </script>
-   <script src="/libs/jitsi-meet-pip.min.js?v=1.3.1"></script>
+   <script src="/libs/jitsi-meet-pip.min.js?v=1.3.2"></script>
    ```
 
 2. On the SDK page, load `dist/jitsi-meet-pip-embed.min.js` from your site's assets or the trusted Jitsi deployment. Use the same plugin version on both pages. After creating `JitsiMeetExternalAPI`, call `JitsiBrowserPiPEmbed.attach(api)`.
@@ -83,7 +83,7 @@ The plugin chooses the mode automatically. A Jitsi tab uses the standalone bundl
    <div id="conference"></div>
    <button id="open-pip" type="button">Picture in Picture</button>
    <script src="https://meet.example.com/external_api.js"></script>
-   <script src="/assets/jitsi-meet-pip-embed.min.js?v=1.3.1"></script>
+   <script src="/assets/jitsi-meet-pip-embed.min.js?v=1.3.2"></script>
    <script>
        const api = new JitsiMeetExternalAPI('meet.example.com', {
            roomName: 'ExampleRoom',
@@ -108,6 +108,19 @@ The `pip.enableBrowserPiP: false` override leaves the plugin in charge of the wi
 `pip.getState().connected` reports a trusted connection and `ready` indicates that the user has joined. Use `pip.close()` to close the window and `pip.destroy()` before `api.dispose()`. The existing meeting and its audio stay in the iframe. While PiP is open, a local WebRTC connection carries only the selected video tracks to the window. It uses tracks that Jitsi already has and leaves the meeting's media subscriptions in place. Both sides check the message origin, source window, and session.
 
 With `autoOpen` enabled, the SDK page registers its Media Session handler after the user joins. In Chrome and Edge, test tab-switch opening over HTTPS with a live camera or microphone and Automatic Picture-in-Picture permission for the SDK page. The window opens when the browser sends `enterpictureinpicture`. `closeAutoOnReturn` closes an automatically opened window when the SDK page becomes visible again. Check delivery of the native browser event on your actual origins. See [iframe compatibility](docs/COMPATIBILITY.md#iframe-sdk).
+
+### Hide the PiP button for one iframe
+
+Pass the value from your per-meeting configuration when you first attach the adapter:
+
+```js
+const customConfig = { browserPip: { showToolbarButton: false } };
+const pip = JitsiBrowserPiPEmbed.attach(api, {
+    showToolbarButton: customConfig.browserPip?.showToolbarButton
+});
+```
+
+Only `false` overrides the button after the trusted iframe connects. Other meetings keep the Jitsi-side setting, and the adapter cannot show a button that the server configuration hides. Auto PiP and `pip.open()` are unchanged. The setting is sent by the adapter, not through Jitsi's `configOverwrite`. Both bundles must support this option.
 
 ## Labels and localization
 

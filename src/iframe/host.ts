@@ -17,6 +17,10 @@ export interface IFrameSdkApi {
     removeListener?(event: string, handler: () => void): unknown;
 }
 
+export interface IframePiPAttachOptions {
+    showToolbarButton?: boolean;
+}
+
 interface AutoPiPDetails {
     enterPictureInPictureReason?: string;
     reason?: string;
@@ -88,14 +92,17 @@ export class IframePiPHost {
     private opening?: PendingWindow;
     private snapshot?: IframeSnapshot;
     private status?: IframeStatus;
+    private readonly hideToolbarButton: boolean;
     private readonly origin?: string;
     private readonly supported: boolean;
 
     constructor(
             private readonly host: JitsiHostWindow,
             private readonly frame: HTMLIFrameElement,
-            private readonly api: IFrameSdkApi
+            private readonly api: IFrameSdkApi,
+            options?: IframePiPAttachOptions
     ) {
+        this.hideToolbarButton = options?.showToolbarButton === false;
         this.origin = getFrameOrigin(frame);
         this.supported = Boolean(this.origin && host.top === host
             && typeof host.documentPictureInPicture?.requestWindow === 'function'
@@ -192,8 +199,12 @@ export class IframePiPHost {
     private readonly connect = (): void => {
         this.resetConnection();
         this.connection = this.host.crypto.randomUUID();
-        this.send({ type: 'hello' });
+        this.sendHello();
     };
+
+    private sendHello(): void {
+        this.send(this.hideToolbarButton ? { showToolbarButton: false, type: 'hello' } : { type: 'hello' });
+    }
 
     private readonly disconnect = (): void => {
         this.resetConnection();
@@ -238,7 +249,7 @@ export class IframePiPHost {
         const message = readIframeMessage(event.data);
 
         if (message?.type === 'available') {
-            this.send({ type: 'hello' });
+            this.sendHello();
             return;
         }
         if (!message || message.connection !== this.connection) {

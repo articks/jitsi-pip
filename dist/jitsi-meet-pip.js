@@ -1,5 +1,5 @@
 /*!
- * Jitsi Meet Browser PiP v1.3.1
+ * Jitsi Meet Browser PiP v1.3.2
  * https://github.com/articks/jitsi-pip
  *
  * MIT License
@@ -120,6 +120,7 @@
     const type = raw.type;
     switch (type) {
       case "hello":
+        return raw.showToolbarButton === false ? { connection, showToolbarButton: false, type } : { connection, type };
       case "detach":
       case "request-open":
       case "request-close":
@@ -252,18 +253,20 @@
       }
     ];
   }
+  function syncToolbarButtonInConfig(root, config) {
+    const currentButtons = Array.isArray(root.customToolbarButtons) ? root.customToolbarButtons : [];
+    const buttons = reconcileToolbarButtons(currentButtons, config);
+    if (buttons !== currentButtons) {
+      root.customToolbarButtons = buttons;
+    }
+  }
   function prepareJitsiConfig(host) {
     const root = host.config ?? {};
     const normalized = normalizeConfig(root.browserPip);
     host.config = root;
     root.browserPip = normalized;
-    if (!normalized.enabled) {
-      return normalized;
-    }
-    const currentButtons = Array.isArray(root.customToolbarButtons) ? root.customToolbarButtons : [];
-    const buttons = reconcileToolbarButtons(currentButtons, normalized);
-    if (buttons !== currentButtons) {
-      root.customToolbarButtons = buttons;
+    if (normalized.enabled) {
+      syncToolbarButtonInConfig(root, normalized);
     }
     return normalized;
   }
@@ -1051,6 +1054,7 @@ body { background: #111827; }
       this.connection = void 0;
       this.statusKey = void 0;
       this.close();
+      this.source.setToolbarButtonHidden(false);
     };
     onMessage = (event) => {
       if (event.source !== this.host.parent || !this.config.allowedParentOrigins?.includes(event.origin)) {
@@ -1068,6 +1072,7 @@ body { background: #111827; }
           this.connection = { id: message.connection, origin: event.origin };
           this.statusKey = void 0;
         }
+        this.source.setToolbarButtonHidden(message.showToolbarButton === false);
         this.update();
         return;
       }
@@ -1079,6 +1084,7 @@ body { background: #111827; }
           this.connection = void 0;
           this.statusKey = void 0;
           this.close();
+          this.source.setToolbarButtonHidden(false);
           break;
         case "opened":
           if (this.source.getStatus().joined) {
@@ -1235,7 +1241,7 @@ body { background: #111827; }
   }
 
   // src/version.ts
-  var PLUGIN_VERSION = "1.3.1";
+  var PLUGIN_VERSION = "1.3.2";
 
   // src/plugin.ts
   function isAutoPiPProtocolEligible(protocol) {
@@ -1273,6 +1279,7 @@ body { background: #111827; }
     closingFallbackProgrammatically = false;
     hiddenSinceLastAutoPiP = false;
     iframeBridge;
+    iframeToolbarButtonHidden = false;
     localCaptureActive = false;
     mediaSessionActions = /* @__PURE__ */ new Set();
     pending = false;
@@ -1333,6 +1340,7 @@ body { background: #111827; }
                 break;
             }
           },
+          setToolbarButtonHidden: (hidden) => this.setIframeToolbarButtonHidden(hidden),
           showError: (message) => this.showMessage(message)
         });
       }
@@ -1479,7 +1487,7 @@ body { background: #111827; }
       const plugin = this;
       const original = this.apiOriginalNotify;
       api.notifyToolbarButtonClicked = function notifyToolbarButtonClicked(key, preventExecution) {
-        if (key === BUTTON_ID) {
+        if (key === BUTTON_ID && !plugin.iframeToolbarButtonHidden) {
           void plugin.openInternal(false);
         }
         return original?.call(this, key, preventExecution);
@@ -1775,12 +1783,33 @@ body { background: #111827; }
         this.log("warn", "Unable to update Media Session capture state", error);
       }
     }
+    getToolbarButtonConfig() {
+      return {
+        buttonText: this.config.buttonText,
+        showToolbarButton: this.config.showToolbarButton && !this.iframeToolbarButtonHidden
+      };
+    }
+    setIframeToolbarButtonHidden(hidden) {
+      if (this.destroyed || hidden === this.iframeToolbarButtonHidden) {
+        return;
+      }
+      this.iframeToolbarButtonHidden = hidden;
+      const config = this.getToolbarButtonConfig();
+      try {
+        if (this.host.config) {
+          syncToolbarButtonInConfig(this.host.config, config);
+        }
+        this.syncToolbarButtonInStore(config);
+      } catch (error) {
+        this.log("warn", "Unable to update the iframe toolbar button", error);
+      }
+    }
     /**
      * Jitsi loads config.js asynchronously and can replace window.config after
      * the standalone script has configured its custom button. Reapply the
      * toolbar setting in Redux without changing any other custom buttons.
      */
-    syncToolbarButtonInStore() {
+    syncToolbarButtonInStore(config = this.getToolbarButtonConfig()) {
       const store = this.store;
       if (!store?.dispatch || this.toolbarSyncing) {
         return;
@@ -1788,7 +1817,7 @@ body { background: #111827; }
       const state = store.getState();
       const currentConfig = state["features/base/config"];
       const currentButtons = currentConfig && typeof currentConfig === "object" && Array.isArray(currentConfig.customToolbarButtons) ? currentConfig.customToolbarButtons : [];
-      const customToolbarButtons = reconcileToolbarButtons(currentButtons, this.config);
+      const customToolbarButtons = reconcileToolbarButtons(currentButtons, config);
       if (customToolbarButtons === currentButtons) {
         return;
       }

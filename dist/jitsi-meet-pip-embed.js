@@ -1,5 +1,5 @@
 /*!
- * Jitsi Meet Browser PiP v1.3.1
+ * Jitsi Meet Browser PiP v1.3.2
  * https://github.com/articks/jitsi-pip
  *
  * MIT License
@@ -27,7 +27,7 @@
 "use strict";
 (() => {
   // src/version.ts
-  var PLUGIN_VERSION = "1.3.1";
+  var PLUGIN_VERSION = "1.3.2";
 
   // src/iframe/protocol.ts
   var BRIDGE_CHANNEL = "jitsi-browser-pip";
@@ -123,6 +123,7 @@
     const type = raw.type;
     switch (type) {
       case "hello":
+        return raw.showToolbarButton === false ? { connection, showToolbarButton: false, type } : { connection, type };
       case "detach":
       case "request-open":
       case "request-close":
@@ -732,10 +733,11 @@ body { background: #111827; }
   var CLOSE_EVENTS = ["videoConferenceLeft", "readyToClose"];
   var sessionOwners = /* @__PURE__ */ new WeakMap();
   var IframePiPHost = class {
-    constructor(host, frame, api) {
+    constructor(host, frame, api, options) {
       this.host = host;
       this.frame = frame;
       this.api = api;
+      this.hideToolbarButton = options?.showToolbarButton === false;
       this.origin = getFrameOrigin(frame);
       this.supported = Boolean(this.origin && host.top === host && typeof host.documentPictureInPicture?.requestWindow === "function" && typeof host.RTCPeerConnection === "function" && typeof host.crypto?.randomUUID === "function");
       if (!this.supported) {
@@ -765,6 +767,7 @@ body { background: #111827; }
     opening;
     snapshot;
     status;
+    hideToolbarButton;
     origin;
     supported;
     get destroyed() {
@@ -833,8 +836,11 @@ body { background: #111827; }
     connect = () => {
       this.resetConnection();
       this.connection = this.host.crypto.randomUUID();
-      this.send({ type: "hello" });
+      this.sendHello();
     };
+    sendHello() {
+      this.send(this.hideToolbarButton ? { showToolbarButton: false, type: "hello" } : { type: "hello" });
+    }
     disconnect = () => {
       this.resetConnection();
       this.send({ type: "detach" });
@@ -871,7 +877,7 @@ body { background: #111827; }
       }
       const message = readIframeMessage(event.data);
       if (message?.type === "available") {
-        this.send({ type: "hello" });
+        this.sendHello();
         return;
       }
       if (!message || message.connection !== this.connection) {
@@ -1185,13 +1191,13 @@ body { background: #111827; }
   if (typeof window !== "undefined") {
     const host = window;
     host.JitsiBrowserPiPEmbed ??= {
-      attach: (api) => {
+      attach: (api, options) => {
         const frame = api.getIFrame();
         const existing = attachments.get(frame);
         if (existing && !existing.destroyed) {
           return existing;
         }
-        const attachment = new IframePiPHost(host, frame, api);
+        const attachment = new IframePiPHost(host, frame, api, options);
         attachments.set(frame, attachment);
         return attachment;
       },

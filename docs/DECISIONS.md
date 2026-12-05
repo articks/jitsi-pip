@@ -8,6 +8,7 @@
 - Integration uses the Jitsi global objects `window.APP`, `APP.store`, `APP.API`, and `APP.conference`.
 - The button is first added to the global `config.customToolbarButtons` array and later synchronized with `features/base/config` through `OVERWRITE_CONFIG`. Jitsi loads `config.js` asynchronously and can replace the global object after a standalone script has executed. Existing custom buttons are retained.
 - `showToolbarButton: false` removes only the `browser-pip` custom button, both at startup and when Redux configuration changes. Auto PiP and the public API are independent of this setting.
+- The IFrame SDK adapter can hide the button for its own iframe when it sends a trusted `hello`. The override never enables a server-hidden button and is cleared on disconnect. The `autoOpen` setting and Media Session lifecycle do not participate in this exchange.
 - When the button is shown, the plugin wraps `APP.API.notifyToolbarButtonClicked` and always invokes the original method.
 - Source code is divided into small TypeScript modules, while esbuild produces one IIFE per distribution variant.
 - A regular build produces readable and minified variants of the main plugin and the optional IFrame SDK adapter. Each file embeds the MIT notice.

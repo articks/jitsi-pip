@@ -40,7 +40,8 @@ type WindowMessage = { windowId: string; } & ConnectedMessage;
 
 export type IframeMessage = { type: 'available'; }
     | (ConnectedMessage & (
-        { type: 'hello' | 'detach' | 'request-open' | 'request-close'; }
+        { type: 'hello'; showToolbarButton?: false; }
+        | { type: 'detach' | 'request-open' | 'request-close'; }
         | { type: 'open-failed'; error: string; }
         | { type: 'status'; status: IframeStatus; labels: Record<string, string>; lang: string; }
     ))
@@ -180,6 +181,7 @@ export function readIframeMessage(raw: unknown): IframeMessage | undefined {
 
     switch (type) {
     case 'hello':
+        return raw.showToolbarButton === false ? { connection, showToolbarButton: false, type } : { connection, type };
     case 'detach':
     case 'request-open':
     case 'request-close':
