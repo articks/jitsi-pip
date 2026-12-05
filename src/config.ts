@@ -1,5 +1,6 @@
 import type {
     BrowserPiPConfig,
+    JitsiCustomToolbarButton,
     JitsiGlobalConfig,
     JitsiHostWindow
 } from './types';
@@ -32,6 +33,7 @@ export const DEFAULT_CONFIG: BrowserPiPConfig = {
     returnToConferenceLabel: 'Вернуться в конференцию',
     screenShareLabel: 'Демонстрация',
     showScreenShare: true,
+    showToolbarButton: true,
     waitingParticipantLabel: 'Ожидаем участника',
     windowTitle: 'PiP',
     youLabel: 'Вы'
@@ -81,14 +83,35 @@ export function normalizeConfig(config?: Partial<BrowserPiPConfig>): BrowserPiPC
         returnToConferenceLabel: normalizeLabel(config?.returnToConferenceLabel, DEFAULT_CONFIG.returnToConferenceLabel),
         screenShareLabel: normalizeLabel(config?.screenShareLabel, DEFAULT_CONFIG.screenShareLabel),
         showScreenShare: config?.showScreenShare ?? DEFAULT_CONFIG.showScreenShare,
+        showToolbarButton: config?.showToolbarButton ?? DEFAULT_CONFIG.showToolbarButton,
         waitingParticipantLabel: normalizeLabel(config?.waitingParticipantLabel, DEFAULT_CONFIG.waitingParticipantLabel),
         windowTitle: normalizeLabel(config?.windowTitle, DEFAULT_CONFIG.windowTitle),
         youLabel: normalizeLabel(config?.youLabel, DEFAULT_CONFIG.youLabel)
     };
 }
 
+export function reconcileToolbarButtons(
+        buttons: JitsiCustomToolbarButton[],
+        config: BrowserPiPConfig
+): JitsiCustomToolbarButton[] {
+    const hasPiPButton = buttons.some(button => button.id === BUTTON_ID);
+
+    if (!config.showToolbarButton) {
+        return hasPiPButton ? buttons.filter(button => button.id !== BUTTON_ID) : buttons;
+    }
+
+    return hasPiPButton ? buttons : [
+        ...buttons,
+        {
+            icon: TOOLBAR_ICON,
+            id: BUTTON_ID,
+            text: config.buttonText
+        }
+    ];
+}
+
 /**
- * Adds the plugin button before Jitsi consumes its global config.
+ * Applies the plugin's toolbar setting before Jitsi consumes its global config.
  */
 export function prepareJitsiConfig(host: JitsiHostWindow): BrowserPiPConfig {
     const root: JitsiGlobalConfig = host.config ?? {};
@@ -101,19 +124,14 @@ export function prepareJitsiConfig(host: JitsiHostWindow): BrowserPiPConfig {
         return normalized;
     }
 
-    const buttons = Array.isArray(root.customToolbarButtons)
-        ? [ ...root.customToolbarButtons ]
+    const currentButtons = Array.isArray(root.customToolbarButtons)
+        ? root.customToolbarButtons
         : [];
+    const buttons = reconcileToolbarButtons(currentButtons, normalized);
 
-    if (!buttons.some(button => button.id === BUTTON_ID)) {
-        buttons.push({
-            icon: TOOLBAR_ICON,
-            id: BUTTON_ID,
-            text: normalized.buttonText
-        });
+    if (buttons !== currentButtons) {
+        root.customToolbarButtons = buttons;
     }
-
-    root.customToolbarButtons = buttons;
 
     return normalized;
 }

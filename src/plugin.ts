@@ -1,4 +1,4 @@
-import { BUTTON_ID, TOOLBAR_ICON } from './config';
+import { BUTTON_ID, reconcileToolbarButtons } from './config';
 import { DocumentPiPView } from './document-pip-view';
 import type { DocumentPiPViewState } from './document-pip-view';
 import { IframePiPClient } from './iframe/client';
@@ -323,8 +323,9 @@ export class JitsiMeetPiPPlugin {
         }
 
         const app = this.host.APP;
+        const needsToolbarApi = this.config.showToolbarButton;
 
-        if (!this.api && app?.API) {
+        if (needsToolbarApi && !this.api && app?.API) {
             this.installToolbarHandler(app.API);
         }
 
@@ -337,12 +338,14 @@ export class JitsiMeetPiPPlugin {
             this.handleStoreChange();
         }
 
-        if (this.api && this.store) {
+        if (this.store && (!needsToolbarApi || this.api)) {
             return;
         }
 
         if (Date.now() >= this.connectDeadline) {
-            this.log('error', 'Jitsi APP.store/API were not available within 30 seconds');
+            this.log('error', needsToolbarApi
+                ? 'Jitsi APP.store/API were not available within 30 seconds'
+                : 'Jitsi APP.store was not available within 30 seconds');
             return;
         }
 
@@ -649,7 +652,7 @@ export class JitsiMeetPiPPlugin {
         try {
             const state = this.store.getState();
 
-            this.ensureToolbarButtonInStore();
+            this.syncToolbarButtonInStore();
             this.syncMediaSessionCaptureState();
             this.participantCounts = selectParticipantCounts(state);
             this.screenShare = this.config.showScreenShare
@@ -765,11 +768,10 @@ export class JitsiMeetPiPPlugin {
 
     /**
      * Jitsi loads config.js asynchronously and can replace window.config after
-     * this standalone script has added its custom button. Synchronize the
-     * button with Redux once APP.store exists, without replacing buttons added
-     * by the deployment.
+     * the standalone script has configured its custom button. Reapply the
+     * toolbar setting in Redux without changing any other custom buttons.
      */
-    private ensureToolbarButtonInStore(): void {
+    private syncToolbarButtonInStore(): void {
         const store = this.store;
 
         if (!store?.dispatch || this.toolbarSyncing) {
@@ -784,18 +786,11 @@ export class JitsiMeetPiPPlugin {
             ? (currentConfig as { customToolbarButtons: JitsiCustomToolbarButton[] }).customToolbarButtons
             : [];
 
-        if (currentButtons.some(button => button.id === BUTTON_ID)) {
+        const customToolbarButtons = reconcileToolbarButtons(currentButtons, this.config);
+
+        if (customToolbarButtons === currentButtons) {
             return;
         }
-
-        const customToolbarButtons = [
-            ...currentButtons,
-            {
-                icon: TOOLBAR_ICON,
-                id: BUTTON_ID,
-                text: this.config.buttonText
-            }
-        ];
 
         this.toolbarSyncing = true;
 

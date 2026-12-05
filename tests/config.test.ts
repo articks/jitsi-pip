@@ -19,6 +19,7 @@ describe('configuration', () => {
             microphoneLabel: 'Микрофон',
             participantsLabel: 'Участников',
             showScreenShare: true,
+            showToolbarButton: true,
             windowTitle: 'PiP'
         });
     });
@@ -97,5 +98,25 @@ describe('configuration', () => {
 
         expect(config.enabled).toBe(false);
         expect(host.config.customToolbarButtons).toBeUndefined();
+    });
+
+    it('hides only the PiP toolbar button without disabling the plugin', () => {
+        const host = window as unknown as JitsiHostWindow;
+        const customButton = { icon: '/custom.svg', id: 'custom', text: 'Custom' };
+
+        host.config = {
+            browserPip: { showToolbarButton: false },
+            customToolbarButtons: [ customButton, { icon: '/pip.svg', id: BUTTON_ID, text: 'PiP' } ],
+            toolbarButtons: [ 'microphone', 'camera' ]
+        };
+
+        expect(prepareJitsiConfig(host)).toMatchObject({ autoOpen: true, enabled: true, showToolbarButton: false });
+        expect(host.config.customToolbarButtons).toEqual([ customButton ]);
+        expect(host.config.toolbarButtons).toEqual([ 'microphone', 'camera' ]);
+
+        const remainingButtons = host.config.customToolbarButtons;
+
+        prepareJitsiConfig(host);
+        expect(host.config.customToolbarButtons).toBe(remainingButtons);
     });
 });

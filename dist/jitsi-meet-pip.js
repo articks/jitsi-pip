@@ -1,5 +1,5 @@
 /*!
- * Jitsi Meet Browser PiP v1.3.0
+ * Jitsi Meet Browser PiP v1.3.1
  * https://github.com/articks/jitsi-pip
  *
  * MIT License
@@ -190,6 +190,7 @@
     returnToConferenceLabel: "\u0412\u0435\u0440\u043D\u0443\u0442\u044C\u0441\u044F \u0432 \u043A\u043E\u043D\u0444\u0435\u0440\u0435\u043D\u0446\u0438\u044E",
     screenShareLabel: "\u0414\u0435\u043C\u043E\u043D\u0441\u0442\u0440\u0430\u0446\u0438\u044F",
     showScreenShare: true,
+    showToolbarButton: true,
     waitingParticipantLabel: "\u041E\u0436\u0438\u0434\u0430\u0435\u043C \u0443\u0447\u0430\u0441\u0442\u043D\u0438\u043A\u0430",
     windowTitle: "PiP",
     youLabel: "\u0412\u044B"
@@ -231,10 +232,25 @@
       returnToConferenceLabel: normalizeLabel(config?.returnToConferenceLabel, DEFAULT_CONFIG.returnToConferenceLabel),
       screenShareLabel: normalizeLabel(config?.screenShareLabel, DEFAULT_CONFIG.screenShareLabel),
       showScreenShare: config?.showScreenShare ?? DEFAULT_CONFIG.showScreenShare,
+      showToolbarButton: config?.showToolbarButton ?? DEFAULT_CONFIG.showToolbarButton,
       waitingParticipantLabel: normalizeLabel(config?.waitingParticipantLabel, DEFAULT_CONFIG.waitingParticipantLabel),
       windowTitle: normalizeLabel(config?.windowTitle, DEFAULT_CONFIG.windowTitle),
       youLabel: normalizeLabel(config?.youLabel, DEFAULT_CONFIG.youLabel)
     };
+  }
+  function reconcileToolbarButtons(buttons, config) {
+    const hasPiPButton = buttons.some((button) => button.id === BUTTON_ID);
+    if (!config.showToolbarButton) {
+      return hasPiPButton ? buttons.filter((button) => button.id !== BUTTON_ID) : buttons;
+    }
+    return hasPiPButton ? buttons : [
+      ...buttons,
+      {
+        icon: TOOLBAR_ICON,
+        id: BUTTON_ID,
+        text: config.buttonText
+      }
+    ];
   }
   function prepareJitsiConfig(host) {
     const root = host.config ?? {};
@@ -244,15 +260,11 @@
     if (!normalized.enabled) {
       return normalized;
     }
-    const buttons = Array.isArray(root.customToolbarButtons) ? [...root.customToolbarButtons] : [];
-    if (!buttons.some((button) => button.id === BUTTON_ID)) {
-      buttons.push({
-        icon: TOOLBAR_ICON,
-        id: BUTTON_ID,
-        text: normalized.buttonText
-      });
+    const currentButtons = Array.isArray(root.customToolbarButtons) ? root.customToolbarButtons : [];
+    const buttons = reconcileToolbarButtons(currentButtons, normalized);
+    if (buttons !== currentButtons) {
+      root.customToolbarButtons = buttons;
     }
-    root.customToolbarButtons = buttons;
     return normalized;
   }
 
@@ -1223,7 +1235,7 @@ body { background: #111827; }
   }
 
   // src/version.ts
-  var PLUGIN_VERSION = "1.3.0";
+  var PLUGIN_VERSION = "1.3.1";
 
   // src/plugin.ts
   function isAutoPiPProtocolEligible(protocol) {
@@ -1440,7 +1452,8 @@ body { background: #111827; }
         return;
       }
       const app = this.host.APP;
-      if (!this.api && app?.API) {
+      const needsToolbarApi = this.config.showToolbarButton;
+      if (needsToolbarApi && !this.api && app?.API) {
         this.installToolbarHandler(app.API);
       }
       if (!this.store && app?.store) {
@@ -1450,11 +1463,11 @@ body { background: #111827; }
         this.ensureFallbackVideo();
         this.handleStoreChange();
       }
-      if (this.api && this.store) {
+      if (this.store && (!needsToolbarApi || this.api)) {
         return;
       }
       if (Date.now() >= this.connectDeadline) {
-        this.log("error", "Jitsi APP.store/API were not available within 30 seconds");
+        this.log("error", needsToolbarApi ? "Jitsi APP.store/API were not available within 30 seconds" : "Jitsi APP.store was not available within 30 seconds");
         return;
       }
       this.connectTimer = this.host.setTimeout(() => this.connectToJitsi(), CONNECT_RETRY_MS);
@@ -1683,7 +1696,7 @@ body { background: #111827; }
       }
       try {
         const state = this.store.getState();
-        this.ensureToolbarButtonInStore();
+        this.syncToolbarButtonInStore();
         this.syncMediaSessionCaptureState();
         this.participantCounts = selectParticipantCounts(state);
         this.screenShare = this.config.showScreenShare ? selectScreenShare(state, this.config.includeLocalScreenShare, this.config) : void 0;
@@ -1764,11 +1777,10 @@ body { background: #111827; }
     }
     /**
      * Jitsi loads config.js asynchronously and can replace window.config after
-     * this standalone script has added its custom button. Synchronize the
-     * button with Redux once APP.store exists, without replacing buttons added
-     * by the deployment.
+     * the standalone script has configured its custom button. Reapply the
+     * toolbar setting in Redux without changing any other custom buttons.
      */
-    ensureToolbarButtonInStore() {
+    syncToolbarButtonInStore() {
       const store = this.store;
       if (!store?.dispatch || this.toolbarSyncing) {
         return;
@@ -1776,17 +1788,10 @@ body { background: #111827; }
       const state = store.getState();
       const currentConfig = state["features/base/config"];
       const currentButtons = currentConfig && typeof currentConfig === "object" && Array.isArray(currentConfig.customToolbarButtons) ? currentConfig.customToolbarButtons : [];
-      if (currentButtons.some((button) => button.id === BUTTON_ID)) {
+      const customToolbarButtons = reconcileToolbarButtons(currentButtons, this.config);
+      if (customToolbarButtons === currentButtons) {
         return;
       }
-      const customToolbarButtons = [
-        ...currentButtons,
-        {
-          icon: TOOLBAR_ICON,
-          id: BUTTON_ID,
-          text: this.config.buttonText
-        }
-      ];
       this.toolbarSyncing = true;
       try {
         store.dispatch({

@@ -23,6 +23,7 @@ export interface BrowserPiPConfig {
     returnToConferenceLabel: string;
     screenShareLabel: string;
     showScreenShare: boolean;
+    showToolbarButton: boolean;
     waitingParticipantLabel: string;
     windowTitle: string;
     youLabel: string;

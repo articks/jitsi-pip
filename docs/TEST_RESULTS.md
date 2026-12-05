@@ -2,6 +2,11 @@
 
 [Русский](TEST_RESULTS.ru.md) | English
 
+## Version 1.3.1
+
+- `npm run check` passed: 54 tests, the Jitsi `2.0.11146` compatibility contract, and checks for all four bundles. The same contract also passed against `stable/jitsi-meet_11509`.
+- Tests verify that `showToolbarButton: false` preserves other buttons and prevents `browser-pip` from returning after a configuration reload. Auto PiP and the public `open()` method work with the toolbar button both shown and hidden.
+
 ## Version 1.3.0
 
 - The full `npm run check` passed in local Docker. It ran TypeScript, 50 tests, the Jitsi `2.0.11146` contract at `48d96e4`, and the build and standalone checks for all four files.

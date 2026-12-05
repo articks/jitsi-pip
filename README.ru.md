@@ -13,7 +13,7 @@ Standalone-плагин для Jitsi Meet, который открывает о�
 Для production скопируйте `dist/jitsi-meet-pip.min.js` в доступный Jitsi каталог, например `/usr/share/jitsi-meet/libs/`, и добавьте в `plugin.head.html`:
 
 ```html
-<script src="/libs/jitsi-meet-pip.min.js?v=1.3.0"></script>
+<script src="/libs/jitsi-meet-pip.min.js?v=1.3.1"></script>
 ```
 
 `plugin.head.html` штатного Jitsi 2.0.11146 подключается после `app.bundle.min.js`. Плагин сначала добавляет кнопку в глобальный `config.customToolbarButtons`, а после появления `APP.store` синхронизирует её с Redux-конфигурацией. Это сохраняет кнопку даже при асинхронной повторной загрузке `config.js` самим Jitsi.
@@ -32,6 +32,7 @@ config.browserPip = {
     allowedParentOrigins: [],
     enabled: true,
     autoOpen: true,
+    showToolbarButton: true,
     showScreenShare: true,
     includeLocalScreenShare: true,
     maxParticipants: 4,
@@ -57,6 +58,8 @@ config.browserPip = {
 };
 ```
 
+Чтобы скрыть кнопку плагина с панели Jitsi и из меню «Дополнительные действия», задайте `showToolbarButton: false` в `config.browserPip` до загрузки плагина на странице Jitsi. Jitsi добавляет `customToolbarButtons` к `toolbarButtons`, поэтому отсутствие `browser-pip` в `toolbarButtons` само по себе её не скрывает. Настройка не влияет на другие кнопки, Auto PiP и ручное открытие через `JitsiBrowserPiP.open()` или адаптер IFrame SDK.
+
 ## IFrame SDK
 
 Плагин определяет режим автоматически. Для отдельной вкладки Jitsi достаточно обычной standalone-сборки. Если iframe с конференцией встроен непосредственно в верхнюю страницу, после подключения доверенного адаптера эта страница открывает полноценное окно Document PiP. Пока связи с адаптером нет, кнопка Jitsi использует стандартный Video PiP, если его поддерживают браузер и политика разрешений.
@@ -71,7 +74,7 @@ config.browserPip = {
            allowedParentOrigins: ['https://portal.example.com']
        };
    </script>
-   <script src="/libs/jitsi-meet-pip.min.js?v=1.3.0"></script>
+   <script src="/libs/jitsi-meet-pip.min.js?v=1.3.1"></script>
    ```
 
 2. На странице с SDK загрузите `dist/jitsi-meet-pip-embed.min.js` из ресурсов своего сайта или доверенного Jitsi. Обе сборки плагина должны быть одной версии. После создания `JitsiMeetExternalAPI` вызовите `JitsiBrowserPiPEmbed.attach(api)`.
@@ -80,7 +83,7 @@ config.browserPip = {
    <div id="conference"></div>
    <button id="open-pip" type="button">Картинка в картинке</button>
    <script src="https://meet.example.com/external_api.js"></script>
-   <script src="/assets/jitsi-meet-pip-embed.min.js?v=1.3.0"></script>
+   <script src="/assets/jitsi-meet-pip-embed.min.js?v=1.3.1"></script>
    <script>
        const api = new JitsiMeetExternalAPI('meet.example.com', {
            roomName: 'ExampleRoom',

@@ -13,7 +13,7 @@ The plugin is developed and tested against Jitsi Meet `2.0.11146` (`stable/jitsi
 For production, copy `dist/jitsi-meet-pip.min.js` to a directory served by Jitsi, such as `/usr/share/jitsi-meet/libs/`, and add this to `plugin.head.html`:
 
 ```html
-<script src="/libs/jitsi-meet-pip.min.js?v=1.3.0"></script>
+<script src="/libs/jitsi-meet-pip.min.js?v=1.3.1"></script>
 ```
 
 The stock Jitsi Meet 2.0.11146 `plugin.head.html` is included after `app.bundle.min.js`. The plugin first adds its button to the global `config.customToolbarButtons` array and synchronizes it with the Redux configuration after `APP.store` becomes available. This keeps the button registered even when Jitsi asynchronously reloads `config.js`.
@@ -32,6 +32,7 @@ config.browserPip = {
     allowedParentOrigins: [],
     enabled: true,
     autoOpen: true,
+    showToolbarButton: true,
     showScreenShare: true,
     includeLocalScreenShare: true,
     maxParticipants: 4,
@@ -57,6 +58,8 @@ config.browserPip = {
 };
 ```
 
+Set `showToolbarButton: false` in `config.browserPip` before loading the plugin on the Jitsi page to hide its button from the toolbar and the More actions menu. Jitsi appends `customToolbarButtons` to `toolbarButtons`, so omitting `browser-pip` from `toolbarButtons` does not hide it. The setting does not affect other buttons, Auto PiP, or manual opening through `JitsiBrowserPiP.open()` or the IFrame SDK adapter.
+
 ## IFrame SDK
 
 The plugin chooses the mode automatically. A Jitsi tab uses the standalone bundle as before. A meeting embedded directly in a top-level page uses that page's Document PiP window once the adapter and the trusted iframe connect. Without that connection, the Jitsi button uses standard Video PiP when the browser and its permissions policy support it.
@@ -71,7 +74,7 @@ The plugin chooses the mode automatically. A Jitsi tab uses the standalone bundl
            allowedParentOrigins: ['https://portal.example.com']
        };
    </script>
-   <script src="/libs/jitsi-meet-pip.min.js?v=1.3.0"></script>
+   <script src="/libs/jitsi-meet-pip.min.js?v=1.3.1"></script>
    ```
 
 2. On the SDK page, load `dist/jitsi-meet-pip-embed.min.js` from your site's assets or the trusted Jitsi deployment. Use the same plugin version on both pages. After creating `JitsiMeetExternalAPI`, call `JitsiBrowserPiPEmbed.attach(api)`.
@@ -80,7 +83,7 @@ The plugin chooses the mode automatically. A Jitsi tab uses the standalone bundl
    <div id="conference"></div>
    <button id="open-pip" type="button">Picture in Picture</button>
    <script src="https://meet.example.com/external_api.js"></script>
-   <script src="/assets/jitsi-meet-pip-embed.min.js?v=1.3.0"></script>
+   <script src="/assets/jitsi-meet-pip-embed.min.js?v=1.3.1"></script>
    <script>
        const api = new JitsiMeetExternalAPI('meet.example.com', {
            roomName: 'ExampleRoom',

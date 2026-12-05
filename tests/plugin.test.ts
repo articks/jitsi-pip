@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { DEFAULT_CONFIG } from '../src/config';
+import { BUTTON_ID, DEFAULT_CONFIG } from '../src/config';
 import { isAutoPiPProtocolEligible, JitsiMeetPiPPlugin } from '../src/plugin';
 import type {
     DocumentPictureInPictureController,
@@ -524,6 +524,37 @@ describe('JitsiMeetPiPPlugin', () => {
         plugin.destroy();
     });
 
+    it('keeps the PiP button hidden across Jitsi config updates', () => {
+        const host = window as unknown as JitsiHostWindow;
+        const originalNotify = vi.fn();
+        const api = { notifyToolbarButtonClicked: originalNotify };
+        const state = conferenceState([]);
+        const config = {
+            customToolbarButtons: [ { icon: '/existing.svg', id: 'existing', text: 'Existing' } ],
+            toolbarButtons: [ 'microphone', 'camera' ]
+        };
+        const store = createStore({ ...state, 'features/base/config': config });
+
+        host.APP = { API: api, conference: {}, store };
+
+        const plugin = new JitsiMeetPiPPlugin(host, { ...DEFAULT_CONFIG, showToolbarButton: false });
+
+        plugin.start();
+        expect(store.getState()['features/base/config']).toBe(config);
+        expect(api.notifyToolbarButtonClicked).toBe(originalNotify);
+
+        store.setState({
+            ...state,
+            'features/base/config': {
+                ...config,
+                customToolbarButtons: [ ...config.customToolbarButtons, { icon: '/pip.svg', id: BUTTON_ID, text: 'PiP' } ]
+            }
+        });
+
+        expect(store.getState()['features/base/config']).toEqual(config);
+        plugin.destroy();
+    });
+
     it('updates conference controls from the PiP document', async () => {
         const host = window as unknown as JitsiHostWindow;
         const pipWindow = createPiPWindow();
@@ -703,7 +734,7 @@ describe('JitsiMeetPiPPlugin', () => {
         plugin.destroy();
     });
 
-    it('opens through Media Session and closes an automatic window on return', async () => {
+    it.each([ true, false ])('opens through Media Session and closes on return (toolbar button: %s)', async showToolbarButton => {
         const host = window as unknown as JitsiHostWindow;
         const pipWindow = createPiPWindow();
         const handlers = new Map<string, ((details?: {
@@ -727,12 +758,12 @@ describe('JitsiMeetPiPPlugin', () => {
             window: null
         } as unknown as DocumentPictureInPictureController;
         host.APP = {
-            API: { notifyToolbarButtonClicked: vi.fn() },
+            API: showToolbarButton ? { notifyToolbarButtonClicked: vi.fn() } : undefined,
             conference: {},
             store: createStore(conferenceState([ { id: 'a', name: 'Alice' } ]))
         };
 
-        const plugin = new JitsiMeetPiPPlugin(host, DEFAULT_CONFIG);
+        const plugin = new JitsiMeetPiPPlugin(host, { ...DEFAULT_CONFIG, showToolbarButton });
 
         plugin.start();
         handlers.get('enterpictureinpicture')?.({
@@ -1018,7 +1049,7 @@ describe('JitsiMeetPiPPlugin', () => {
         plugin.destroy();
     });
 
-    it('keeps a manually opened window when the Jitsi tab becomes visible', async () => {
+    it.each([ true, false ])('keeps a manually opened window on return (toolbar button: %s)', async showToolbarButton => {
         const host = window as unknown as JitsiHostWindow;
         const pipWindow = createPiPWindow();
 
@@ -1032,10 +1063,10 @@ describe('JitsiMeetPiPPlugin', () => {
             store: createStore(conferenceState([ { id: 'a', name: 'Alice' } ]))
         };
 
-        const plugin = new JitsiMeetPiPPlugin(host, DEFAULT_CONFIG);
+        const plugin = new JitsiMeetPiPPlugin(host, { ...DEFAULT_CONFIG, showToolbarButton });
 
         plugin.start();
-        await plugin.open();
+        await plugin.getPublicApi().open();
         document.dispatchEvent(new Event('visibilitychange'));
 
         expect(pipWindow.close).not.toHaveBeenCalled();

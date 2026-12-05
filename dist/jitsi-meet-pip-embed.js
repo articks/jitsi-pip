@@ -1,5 +1,5 @@
 /*!
- * Jitsi Meet Browser PiP v1.3.0
+ * Jitsi Meet Browser PiP v1.3.1
  * https://github.com/articks/jitsi-pip
  *
  * MIT License
@@ -27,7 +27,7 @@
 "use strict";
 (() => {
   // src/version.ts
-  var PLUGIN_VERSION = "1.3.0";
+  var PLUGIN_VERSION = "1.3.1";
 
   // src/iframe/protocol.ts
   var BRIDGE_CHANNEL = "jitsi-browser-pip";
@@ -191,6 +191,7 @@
     returnToConferenceLabel: "\u0412\u0435\u0440\u043D\u0443\u0442\u044C\u0441\u044F \u0432 \u043A\u043E\u043D\u0444\u0435\u0440\u0435\u043D\u0446\u0438\u044E",
     screenShareLabel: "\u0414\u0435\u043C\u043E\u043D\u0441\u0442\u0440\u0430\u0446\u0438\u044F",
     showScreenShare: true,
+    showToolbarButton: true,
     waitingParticipantLabel: "\u041E\u0436\u0438\u0434\u0430\u0435\u043C \u0443\u0447\u0430\u0441\u0442\u043D\u0438\u043A\u0430",
     windowTitle: "PiP",
     youLabel: "\u0412\u044B"
@@ -232,6 +233,7 @@
       returnToConferenceLabel: normalizeLabel(config?.returnToConferenceLabel, DEFAULT_CONFIG.returnToConferenceLabel),
       screenShareLabel: normalizeLabel(config?.screenShareLabel, DEFAULT_CONFIG.screenShareLabel),
       showScreenShare: config?.showScreenShare ?? DEFAULT_CONFIG.showScreenShare,
+      showToolbarButton: config?.showToolbarButton ?? DEFAULT_CONFIG.showToolbarButton,
       waitingParticipantLabel: normalizeLabel(config?.waitingParticipantLabel, DEFAULT_CONFIG.waitingParticipantLabel),
       windowTitle: normalizeLabel(config?.windowTitle, DEFAULT_CONFIG.windowTitle),
       youLabel: normalizeLabel(config?.youLabel, DEFAULT_CONFIG.youLabel)
