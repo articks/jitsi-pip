@@ -3,6 +3,7 @@ import type { ParticipantCounts } from '../types';
 import type { EmbedMediaSignal } from './media';
 
 export const BRIDGE_CHANNEL = 'jitsi-browser-pip';
+export const ANY_PARENT_ORIGIN = '*';
 const PROTOCOL_VERSION = 1;
 const MAX_LABEL_LENGTH = 1024;
 const MAX_AVATAR_LENGTH = 32_768;
@@ -39,6 +40,7 @@ type ConnectedMessage = { connection: string; };
 type WindowMessage = { windowId: string; } & ConnectedMessage;
 
 export type IframeMessage = { type: 'available'; }
+    | { type: 'toolbar-preference'; hidden: boolean; }
     | (ConnectedMessage & (
         { type: 'hello'; showToolbarButton?: false; }
         | { type: 'detach' | 'request-open' | 'request-close'; }
@@ -54,7 +56,7 @@ export type IframeMessage = { type: 'available'; }
         | { type: 'snapshot'; snapshot: IframeSnapshot; }
     ));
 
-export function exactWebOrigin(value: unknown): string | undefined {
+function parseHttpOrigin(value: unknown): URL | undefined {
     if (typeof value !== 'string') {
         return undefined;
     }
@@ -62,16 +64,29 @@ export function exactWebOrigin(value: unknown): string | undefined {
     try {
         const url = new URL(value);
 
-        const loopback = [ 'localhost', '127.0.0.1', '[::1]' ].includes(url.hostname);
-
-        if ((url.protocol === 'https:' || (url.protocol === 'http:' && loopback))
+        if ((url.protocol === 'https:' || url.protocol === 'http:')
                 && !url.username && !url.password && url.pathname === '/'
                 && !url.search && !url.hash) {
-            return url.origin;
+            return url;
         }
     } catch {
-        // A trusted origin is an HTTPS URL (or local loopback) without a path.
+        // Only non-opaque HTTP(S) origins without a path can be addressed directly.
     }
+}
+
+export function exactWebOrigin(value: unknown): string | undefined {
+    const url = parseHttpOrigin(value);
+    const loopback = url && [ 'localhost', '127.0.0.1', '[::1]' ].includes(url.hostname);
+
+    return url && (url.protocol === 'https:' || loopback) ? url.origin : undefined;
+}
+
+export function isAllowedParentOrigin(origin: string, allowedOrigins: readonly string[] = []): boolean {
+    const anyParent = allowedOrigins.includes(ANY_PARENT_ORIGIN);
+    const exactOrigin = anyParent ? parseHttpOrigin(origin)?.origin : exactWebOrigin(origin);
+
+    return exactOrigin !== undefined && exactOrigin === origin
+        && (anyParent || allowedOrigins.includes(exactOrigin));
 }
 
 export function avatarUrlForEmbed(value: string | undefined, base?: string): string | undefined {
@@ -95,6 +110,14 @@ export function avatarUrlForEmbed(value: string | undefined, base?: string): str
 }
 
 export function sendIframeMessage(target: Window, targetOrigin: string, message: IframeMessage): void {
+    if (targetOrigin === ANY_PARENT_ORIGIN) {
+        // The wildcard only discovers the adapter. Never send conference data to it.
+        if (message.type === 'available') {
+            target.postMessage({ channel: BRIDGE_CHANNEL, protocol: PROTOCOL_VERSION, type: 'available' }, targetOrigin);
+        }
+        return;
+    }
+
     target.postMessage({ ...message, channel: BRIDGE_CHANNEL, protocol: PROTOCOL_VERSION }, targetOrigin);
 }
 
@@ -171,6 +194,9 @@ export function readIframeMessage(raw: unknown): IframeMessage | undefined {
 
     if (raw.type === 'available') {
         return { type: 'available' };
+    }
+    if (raw.type === 'toolbar-preference') {
+        return typeof raw.hidden === 'boolean' ? { hidden: raw.hidden, type: 'toolbar-preference' } : undefined;
     }
     if (!isId(raw.connection)) {
         return undefined;

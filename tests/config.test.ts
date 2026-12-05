@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { BUTTON_ID, normalizeConfig, prepareJitsiConfig } from '../src/config';
 import type { JitsiHostWindow } from '../src/types';
@@ -56,7 +56,7 @@ describe('configuration', () => {
         });
     });
 
-    it('allows only exact HTTPS or loopback origins for the iframe adapter', () => {
+    it('normalizes exact HTTPS or loopback origins for the iframe adapter', () => {
         expect(normalizeConfig().allowedParentOrigins).toEqual([]);
         expect(normalizeConfig({
             allowedParentOrigins: [
@@ -67,7 +67,6 @@ describe('configuration', () => {
                 'http://portal.example.com',
                 'https://portal.example.com/path',
                 'https://user@portal.example.com',
-                '*',
                 'null'
             ]
         }).allowedParentOrigins).toEqual([
@@ -75,6 +74,43 @@ describe('configuration', () => {
             'https://test.example.com:8443',
             'http://127.0.0.1:4173'
         ]);
+    });
+
+    it('requires an explicit wildcard and supports the string and array forms', () => {
+        expect(normalizeConfig().allowedParentOrigins).toEqual([]);
+        expect(normalizeConfig({ allowedParentOrigins: '*' }).allowedParentOrigins).toEqual([ '*' ]);
+        expect(normalizeConfig({ allowedParentOrigins: [ 'https://portal.example.com', '*' ] }).allowedParentOrigins)
+            .toEqual([ '*' ]);
+    });
+
+    it('reads data-parent-origins from the running script when the JS config does not specify origins', () => {
+        const host = window as unknown as JitsiHostWindow;
+        const script = document.createElement('script');
+        const currentScript = vi.spyOn(document, 'currentScript', 'get').mockReturnValue(script);
+
+        try {
+            script.setAttribute('data-parent-origins', 'https://portal.example.com, http://127.0.0.1:4173, http://example.com');
+            host.config = { browserPip: { autoOpen: false } };
+            expect(prepareJitsiConfig(host)).toMatchObject({
+                allowedParentOrigins: [ 'https://portal.example.com', 'http://127.0.0.1:4173' ],
+                autoOpen: false
+            });
+
+            script.setAttribute('data-parent-origins', '*');
+            host.config = {};
+            expect(prepareJitsiConfig(host).allowedParentOrigins).toEqual([ '*' ]);
+
+            host.config = { browserPip: { allowedParentOrigins: [ 'https://portal.example.net' ] } };
+            expect(prepareJitsiConfig(host).allowedParentOrigins).toEqual([ 'https://portal.example.net' ]);
+
+            host.config = { browserPip: { allowedParentOrigins: [] } };
+            expect(prepareJitsiConfig(host).allowedParentOrigins).toEqual([]);
+
+            host.config = { browserPip: { allowedParentOrigins: undefined } };
+            expect(prepareJitsiConfig(host).allowedParentOrigins).toEqual([]);
+        } finally {
+            currentScript.mockRestore();
+        }
     });
 
     it('preserves existing custom buttons and adds its button once', () => {

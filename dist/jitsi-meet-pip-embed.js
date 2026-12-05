@@ -1,5 +1,5 @@
 /*!
- * Jitsi Meet Browser PiP v1.3.2
+ * Jitsi Meet Browser PiP v1.3.4
  * https://github.com/articks/jitsi-pip
  *
  * MIT License
@@ -27,25 +27,30 @@
 "use strict";
 (() => {
   // src/version.ts
-  var PLUGIN_VERSION = "1.3.2";
+  var PLUGIN_VERSION = "1.3.4";
 
   // src/iframe/protocol.ts
   var BRIDGE_CHANNEL = "jitsi-browser-pip";
+  var ANY_PARENT_ORIGIN = "*";
   var PROTOCOL_VERSION = 1;
   var MAX_LABEL_LENGTH = 1024;
   var MAX_AVATAR_LENGTH = 32768;
-  function exactWebOrigin(value) {
+  function parseHttpOrigin(value) {
     if (typeof value !== "string") {
       return void 0;
     }
     try {
       const url = new URL(value);
-      const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
-      if ((url.protocol === "https:" || url.protocol === "http:" && loopback) && !url.username && !url.password && url.pathname === "/" && !url.search && !url.hash) {
-        return url.origin;
+      if ((url.protocol === "https:" || url.protocol === "http:") && !url.username && !url.password && url.pathname === "/" && !url.search && !url.hash) {
+        return url;
       }
     } catch {
     }
+  }
+  function exactWebOrigin(value) {
+    const url = parseHttpOrigin(value);
+    const loopback = url && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+    return url && (url.protocol === "https:" || loopback) ? url.origin : void 0;
   }
   function avatarUrlForEmbed(value, base) {
     if (!value || value.length > MAX_AVATAR_LENGTH) {
@@ -63,6 +68,12 @@
     }
   }
   function sendIframeMessage(target, targetOrigin, message) {
+    if (targetOrigin === ANY_PARENT_ORIGIN) {
+      if (message.type === "available") {
+        target.postMessage({ channel: BRIDGE_CHANNEL, protocol: PROTOCOL_VERSION, type: "available" }, targetOrigin);
+      }
+      return;
+    }
     target.postMessage({ ...message, channel: BRIDGE_CHANNEL, protocol: PROTOCOL_VERSION }, targetOrigin);
   }
   function isRecord(value) {
@@ -115,6 +126,9 @@
     }
     if (raw.type === "available") {
       return { type: "available" };
+    }
+    if (raw.type === "toolbar-preference") {
+      return typeof raw.hidden === "boolean" ? { hidden: raw.hidden, type: "toolbar-preference" } : void 0;
     }
     if (!isId(raw.connection)) {
       return void 0;
@@ -208,6 +222,9 @@
     return Math.min(4, Math.max(1, Math.trunc(parsed)));
   }
   function normalizeParentOrigins(value) {
+    if (value === ANY_PARENT_ORIGIN || Array.isArray(value) && value.some((origin) => typeof origin === "string" && origin.trim() === ANY_PARENT_ORIGIN)) {
+      return [ANY_PARENT_ORIGIN];
+    }
     return Array.isArray(value) ? [...new Set(value.map(exactWebOrigin).filter((origin) => origin !== void 0))] : [];
   }
   function normalizeConfig(config) {
@@ -740,16 +757,18 @@ body { background: #111827; }
       this.hideToolbarButton = options?.showToolbarButton === false;
       this.origin = getFrameOrigin(frame);
       this.supported = Boolean(this.origin && host.top === host && typeof host.documentPictureInPicture?.requestWindow === "function" && typeof host.RTCPeerConnection === "function" && typeof host.crypto?.randomUUID === "function");
-      if (!this.supported) {
+      if (!this.supported && !(this.origin && host.top === host && this.hideToolbarButton)) {
         return;
       }
       host.addEventListener("message", this.onMessage);
       host.addEventListener("pagehide", this.disconnect);
       host.addEventListener("pageshow", this.onPageShow);
-      host.document.addEventListener("visibilitychange", this.onVisibilityChange);
       frame.addEventListener("load", this.connect);
-      for (const event of CLOSE_EVENTS) {
-        api.addListener?.(event, this.onConferenceLeft);
+      if (this.supported) {
+        host.document.addEventListener("visibilitychange", this.onVisibilityChange);
+        for (const event of CLOSE_EVENTS) {
+          api.addListener?.(event, this.onConferenceLeft);
+        }
       }
       api.addListener?.("_willDispose", this.onSdkDispose);
       this.connect();
@@ -823,10 +842,12 @@ body { background: #111827; }
       this.host.removeEventListener("message", this.onMessage);
       this.host.removeEventListener("pagehide", this.disconnect);
       this.host.removeEventListener("pageshow", this.onPageShow);
-      this.host.document.removeEventListener("visibilitychange", this.onVisibilityChange);
       this.frame.removeEventListener("load", this.connect);
-      for (const event of CLOSE_EVENTS) {
-        this.api.removeListener?.(event, this.onConferenceLeft);
+      if (this.supported) {
+        this.host.document.removeEventListener("visibilitychange", this.onVisibilityChange);
+        for (const event of CLOSE_EVENTS) {
+          this.api.removeListener?.(event, this.onConferenceLeft);
+        }
       }
       this.api.removeListener?.("_willDispose", this.onSdkDispose);
     }
@@ -834,6 +855,10 @@ body { background: #111827; }
       return Boolean(this.status?.joined && this.supported && !this.disposed && this.frame.isConnected);
     }
     connect = () => {
+      if (!this.supported) {
+        this.sendToolbarPreference(true);
+        return;
+      }
       this.resetConnection();
       this.connection = this.host.crypto.randomUUID();
       this.sendHello();
@@ -841,7 +866,17 @@ body { background: #111827; }
     sendHello() {
       this.send(this.hideToolbarButton ? { showToolbarButton: false, type: "hello" } : { type: "hello" });
     }
+    sendToolbarPreference(hidden) {
+      const target = this.frame.contentWindow;
+      if (this.hideToolbarButton && target && this.origin && this.frame.isConnected && this.host.top === this.host) {
+        sendIframeMessage(target, this.origin, { hidden, type: "toolbar-preference" });
+      }
+    }
     disconnect = () => {
+      if (!this.supported) {
+        this.sendToolbarPreference(false);
+        return;
+      }
       this.resetConnection();
       this.send({ type: "detach" });
       this.connection = void 0;
@@ -877,10 +912,14 @@ body { background: #111827; }
       }
       const message = readIframeMessage(event.data);
       if (message?.type === "available") {
-        this.sendHello();
+        if (this.supported) {
+          this.sendHello();
+        } else {
+          this.sendToolbarPreference(true);
+        }
         return;
       }
-      if (!message || message.connection !== this.connection) {
+      if (!message || message.type === "toolbar-preference" || message.connection !== this.connection) {
         return;
       }
       const active = this.active;

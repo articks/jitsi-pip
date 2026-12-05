@@ -1,10 +1,11 @@
 import type {
     BrowserPiPConfig,
+    BrowserPiPConfigInput,
     JitsiCustomToolbarButton,
     JitsiGlobalConfig,
     JitsiHostWindow
 } from './types';
-import { exactWebOrigin } from './iframe/protocol';
+import { ANY_PARENT_ORIGIN, exactWebOrigin } from './iframe/protocol';
 
 export const BUTTON_ID = 'browser-pip';
 
@@ -54,12 +55,17 @@ function clampParticipants(value: unknown): number {
 }
 
 function normalizeParentOrigins(value: unknown): string[] {
+    if (value === ANY_PARENT_ORIGIN || (Array.isArray(value)
+            && value.some(origin => typeof origin === 'string' && origin.trim() === ANY_PARENT_ORIGIN))) {
+        return [ ANY_PARENT_ORIGIN ];
+    }
+
     return Array.isArray(value)
         ? [ ...new Set(value.map(exactWebOrigin).filter((origin): origin is string => origin !== undefined)) ]
         : [];
 }
 
-export function normalizeConfig(config?: Partial<BrowserPiPConfig>): BrowserPiPConfig {
+export function normalizeConfig(config?: BrowserPiPConfigInput): BrowserPiPConfig {
     return {
         allowedParentOrigins: normalizeParentOrigins(config?.allowedParentOrigins),
         autoOpen: config?.autoOpen ?? DEFAULT_CONFIG.autoOpen,
@@ -124,11 +130,17 @@ export function syncToolbarButtonInConfig(root: JitsiGlobalConfig, config: Toolb
 }
 
 /**
- * Applies the plugin's toolbar setting before Jitsi consumes its global config.
+ * Reads the current script's settings and applies the plugin's toolbar setting.
  */
 export function prepareJitsiConfig(host: JitsiHostWindow): BrowserPiPConfig {
     const root: JitsiGlobalConfig = host.config ?? {};
-    const normalized = normalizeConfig(root.browserPip);
+    const config = root.browserPip;
+    const normalized = normalizeConfig({
+        ...config,
+        allowedParentOrigins: config && Object.prototype.hasOwnProperty.call(config, 'allowedParentOrigins')
+            ? config.allowedParentOrigins
+            : host.document.currentScript?.getAttribute('data-parent-origins')?.split(',')
+    });
 
     host.config = root;
     root.browserPip = normalized;

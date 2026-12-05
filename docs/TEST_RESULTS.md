@@ -2,6 +2,18 @@
 
 [Русский](TEST_RESULTS.ru.md) | English
 
+## Version 1.3.4
+
+- `npm run check` passed in local Docker without network access: 66 tests, four distribution bundles, and the Jitsi `2.0.11146` compatibility contract. The same contract passed against `stable/jitsi-meet_11509`.
+- Tests verified wildcard handshakes from HTTPS, an HTTP `.localhost` subdomain, and non-loopback HTTP. Opaque origins, messages from the wrong window or connection, and data sent to a wildcard target are still rejected.
+- With Document PiP unavailable on the SDK page, the adapter hid and restored the iframe button without a media connection or status messages. The existing Auto PiP tests passed unchanged.
+
+## Version 1.3.3
+
+- `npm run check` passed in local Docker without network access: 62 tests, four distribution bundles, and the Jitsi `2.0.11146` compatibility contract. The same contract passed against `stable/jitsi-meet_11509`.
+- Tests verified explicit wildcard opt-in, JS config priority over the script attribute, exact-origin status delivery, and rejection of an untrusted source window, an opaque origin, or non-loopback HTTP.
+- The local HTTPS fixture served both new bundles byte-for-byte. The compiled plugin read the attribute at script execution and preserved `autoOpen` and explicit origin settings.
+
 ## Version 1.3.2
 
 - `npm run check` passed in a local Docker container without network access: 58 tests, both entry points and their minified builds, and the Jitsi `2.0.11146` compatibility contract. The same contract also passed against `stable/jitsi-meet_11509`.

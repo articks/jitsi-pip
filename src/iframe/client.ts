@@ -5,6 +5,7 @@ import type { BrowserPiPConfig, JitsiHostWindow, JitsiTrack, SelectedParticipant
 import { EmbedMediaSender, VIDEO_SLOT_COUNT } from './media';
 import {
     avatarUrlForEmbed,
+    isAllowedParentOrigin,
     readIframeMessage,
     sendIframeMessage
 } from './protocol';
@@ -169,7 +170,7 @@ export class IframePiPClient {
     };
 
     private readonly onMessage = (event: MessageEvent): void => {
-        if (event.source !== this.host.parent || !this.config.allowedParentOrigins?.includes(event.origin)) {
+        if (event.source !== this.host.parent || !isAllowedParentOrigin(event.origin, this.config.allowedParentOrigins)) {
             return;
         }
 
@@ -180,6 +181,14 @@ export class IframePiPClient {
         }
 
         const connection = this.connection;
+
+        if (message.type === 'toolbar-preference') {
+            // Hiding the button alone never starts a media connection or sends status.
+            if (!connection) {
+                this.source.setToolbarButtonHidden(message.hidden);
+            }
+            return;
+        }
 
         if (message.type === 'hello') {
             if (connection?.id !== message.connection || connection.origin !== event.origin) {

@@ -29,6 +29,10 @@ export interface BrowserPiPConfig {
     youLabel: string;
 }
 
+export type BrowserPiPConfigInput = Omit<Partial<BrowserPiPConfig>, 'allowedParentOrigins'> & {
+    allowedParentOrigins?: string[] | '*';
+};
+
 export interface JitsiParticipant {
     avatarURL?: string;
     displayName?: string;
@@ -125,7 +129,7 @@ export interface JitsiCustomToolbarButton {
 }
 
 export interface JitsiGlobalConfig extends Record<string, unknown> {
-    browserPip?: Partial<BrowserPiPConfig>;
+    browserPip?: BrowserPiPConfigInput;
     customToolbarButtons?: JitsiCustomToolbarButton[];
 }
 

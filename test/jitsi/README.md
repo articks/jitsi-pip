@@ -39,7 +39,7 @@ The stack uses relative BOSH and disables XMPP WebSocket. `http://127.0.0.1:1800
 5. If no prompt appears, return to Jitsi. The plugin displays a diagnostic for the missing condition.
 6. Permission can be enabled manually through the site controls next to the address bar: Automatic Picture-in-Picture → Allow.
 
-After updating the plugin, fully reload the room. The test page loads `jitsi-meet-pip.min.js?v=1.3.2`, because Jitsi Nginx caches files under `/libs/` for one year.
+After updating the plugin, fully reload the room. The test page loads `jitsi-meet-pip.min.js?v=1.3.4`, because Jitsi Nginx caches files under `/libs/` for one year.
 
 Inspect readiness in the page console:
 
@@ -48,13 +48,15 @@ JitsiBrowserPiP.version
 JitsiBrowserPiP.getState().autoPiP
 ```
 
-Before switching tabs, expect `version === "1.3.2"`, `protocolEligible === true`, `secureContext === true`, `handlerRegistered === true`, `captureActive === true`, and `ready === true`.
+Before switching tabs, expect `version === "1.3.4"`, `protocolEligible === true`, `secureContext === true`, `handlerRegistered === true`, `captureActive === true`, and `ready === true`.
 
 To check Auto PiP without the toolbar button, set `showToolbarButton: false` in `plugin.head.html` and reload the room. The plugin button should be absent from the toolbar and More actions menu, while Auto PiP readiness stays unchanged.
 
 ## IFrame SDK on two HTTPS origins
 
 This fixture runs the real Jitsi room on `https://127.0.0.1:18443` and the IFrame SDK page on `https://127.0.0.1:18444`. Different ports make these separate origins. The fixture uses `test/jitsi/.env` and the local certificate described above, both built PiP bundles from `dist/`, and the locally available `stable-11509-1` Jitsi and `nginx:1.30.4-alpine` images. It has a separate Docker project and config directory. It cannot run alongside the standalone test stack because they share the Jitsi port bindings.
+
+The Jitsi-side script tag sets `data-parent-origins="https://127.0.0.1:18444"` in `plugin.head.html`. This keeps the local fixture limited to the SDK origin while exercising attribute-based configuration.
 
 From the plugin repository root:
 
@@ -80,7 +82,7 @@ To compare toolbar visibility, first join from [the default SDK page](https://12
 
 ## PiP window verification
 
-1. Fully reload the room and confirm `JitsiBrowserPiP.version === "1.3.2"`.
+1. Fully reload the room and confirm `JitsiBrowserPiP.version === "1.3.4"`.
 2. Open PiP without screen sharing. Confirm the active remote speaker is in the large upper tile and is absent from the lower grid; if their camera is disabled, the large tile must show an avatar or initials.
 3. With one or three real cards, confirm the unused position contains only a participant icon; the final grid must contain two or four positions.
 4. Share another window, the whole screen, or a tab, locally or remotely. The share must replace the active speaker in the upper half above the participant grid.

@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { BUTTON_ID, DEFAULT_CONFIG } from '../src/config';
+import { BUTTON_ID, DEFAULT_CONFIG, normalizeConfig } from '../src/config';
 import { IframePiPHost } from '../src/iframe/host';
 import type { IFrameSdkApi } from '../src/iframe/host';
-import { BRIDGE_CHANNEL, readIframeMessage } from '../src/iframe/protocol';
+import { BRIDGE_CHANNEL, readIframeMessage, sendIframeMessage } from '../src/iframe/protocol';
 import type { IframeStatus } from '../src/iframe/protocol';
 import { JitsiMeetPiPPlugin } from '../src/plugin';
-import type { JitsiGlobalConfig, JitsiHostWindow, JitsiStore } from '../src/types';
+import type { BrowserPiPConfig, JitsiGlobalConfig, JitsiHostWindow, JitsiStore } from '../src/types';
 
 const MEET_ORIGIN = 'https://meet.example.test:8443';
 const SESSION_EVENT = 'enterpictureinpicture';
@@ -88,7 +88,7 @@ function setVisibility(value: DocumentVisibilityState): void {
     document.dispatchEvent(new Event('visibilitychange'));
 }
 
-function sendMessage(target: Window, source: Window, origin: string, message: Record<string, unknown>): void {
+function sendMessage(target: Window, source: Window | null, origin: string, message: Record<string, unknown>): void {
     target.dispatchEvent(new MessageEvent('message', {
         data: { channel: BRIDGE_CHANNEL, protocol: 1, ...message }, origin, source
     }));
@@ -138,7 +138,11 @@ function makeHost(attach?: AttachHost) {
     return { ...makeAttachment(attach), closePeer, mediaSession, pip, requestWindow };
 }
 
-function startEmbeddedPlugin(frame: HTMLIFrameElement, autoOpen: boolean) {
+function startEmbeddedPlugin(
+        frame: HTMLIFrameElement,
+        autoOpen: boolean,
+        options: Partial<Pick<BrowserPiPConfig, 'allowedParentOrigins' | 'showToolbarButton'>> = {}
+) {
     const child = frame.contentWindow as unknown as JitsiHostWindow;
     const listeners = new Set<() => void>();
     const existing = { icon: '/existing.svg', id: 'existing', text: 'Existing' };
@@ -155,9 +159,13 @@ function startEmbeddedPlugin(frame: HTMLIFrameElement, autoOpen: boolean) {
         }
     };
     const parentOrigin = child.parent.location.origin;
-    const plugin = new JitsiMeetPiPPlugin(child, { ...DEFAULT_CONFIG, allowedParentOrigins: [ parentOrigin ], autoOpen });
+    const config = normalizeConfig({ allowedParentOrigins: [ parentOrigin ], ...options, autoOpen });
+    const createMediaPeer = vi.fn(function MediaPeer() {});
+    const mediaSession = makeMediaSession();
+    const plugin = new JitsiMeetPiPPlugin(child, config);
 
-    override(child, 'RTCPeerConnection', class {});
+    override(child, 'RTCPeerConnection', createMediaPeer);
+    override(child.navigator, 'mediaSession', mediaSession);
     override(child, 'APP', { API: {}, conference: { isJoined: () => true }, store });
     vi.spyOn(child.HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
     vi.spyOn(child.HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
@@ -166,7 +174,11 @@ function startEmbeddedPlugin(frame: HTMLIFrameElement, autoOpen: boolean) {
 
     return {
         buttonIds: () => toolbarConfig.customToolbarButtons?.map(button => button.id),
-        receive: (message: Record<string, unknown>, origin = parentOrigin) => sendMessage(child, child.parent, origin, message)
+        createMediaPeer,
+        mediaSession,
+        plugin,
+        receive: (message: Record<string, unknown>, origin = parentOrigin, source: Window | null = child.parent) =>
+            sendMessage(child, source, origin, message)
     };
 }
 
@@ -238,6 +250,121 @@ describe('IFrame SDK PiP integration', () => {
         for (const value of [ undefined, true, 'false', null, 0, {} ]) {
             expect(readIframeMessage({ ...envelope, showToolbarButton: value })).toEqual(hello);
         }
+    });
+
+    it.each([
+        'https://arbitrary-embed.example.test:8443',
+        'http://sdk.example.localhost:8080',
+        'http://arbitrary-embed.example.test:8080'
+    ])('discovers and then binds the wildcard parent to %s', async origin => {
+        const frame = makeFrame();
+        const stranger = makeFrame().contentWindow!;
+        const parentPost = vi.spyOn(frame.contentWindow!.parent, 'postMessage').mockImplementation(() => undefined);
+        const embedded = startEmbeddedPlugin(frame, true, { allowedParentOrigins: [ '*' ] });
+        const connection = 'wildcard-connection';
+        const hello = { connection, showToolbarButton: false, type: 'hello' };
+
+        expect(parentPost).toHaveBeenCalledExactlyOnceWith({ channel: BRIDGE_CHANNEL, protocol: 1, type: 'available' }, '*');
+
+        embedded.receive(hello, origin, stranger);
+        embedded.receive(hello, origin, null);
+        embedded.receive(hello, 'null');
+        embedded.receive(hello, `${origin}/path`);
+
+        expect(parentPost).toHaveBeenCalledOnce();
+        expect(embedded.buttonIds()).toEqual([ 'existing', BUTTON_ID ]);
+        embedded.receive(hello, origin);
+
+        expect(embedded.buttonIds()).toEqual([ 'existing' ]);
+        expect(embedded.plugin.getState().mode).toBe('document');
+        expect(parentPost).toHaveBeenLastCalledWith(expect.objectContaining({
+            connection, status: expect.objectContaining({ autoOpen: true, joined: true }), type: 'status'
+        }), origin);
+
+        embedded.receive({ hidden: false, type: 'toolbar-preference' }, origin);
+        expect(embedded.buttonIds()).toEqual([ 'existing' ]);
+
+        const opening = embedded.plugin.open();
+
+        expect(parentPost).toHaveBeenLastCalledWith(expect.objectContaining({ connection, type: 'request-open' }), origin);
+        const failure = { connection, error: 'Test failure', type: 'open-failed' };
+
+        embedded.receive(failure, origin, stranger);
+        embedded.receive(failure, origin, null);
+        embedded.receive(failure, 'null');
+        embedded.receive(failure, origin.replace(/:\d+$/u, ''));
+        embedded.receive({ ...failure, connection: 'unrelated-connection' }, origin);
+        expect(embedded.plugin.getState().pending).toBe(true);
+
+        embedded.receive(failure, origin);
+        await expect(opening).resolves.toBe(false);
+        expect(embedded.plugin.getState().pending).toBe(false);
+        expect(parentPost.mock.calls.map(([, targetOrigin ]) => targetOrigin)).toEqual([ '*', origin, origin ]);
+    });
+
+    it.each([ true, false ])('keeps toolbar preferences cosmetic without Document PiP (default %s)', async showToolbarButton => {
+        const top = window as unknown as JitsiHostWindow;
+        const mediaSession = makeMediaSession();
+        const createMediaPeer = vi.fn(function MediaPeer() {});
+
+        override(top, 'documentPictureInPicture', undefined);
+        override(top.crypto, 'randomUUID', undefined);
+        override(top, 'RTCPeerConnection', createMediaPeer);
+        override(top.navigator, 'mediaSession', mediaSession);
+
+        const fixture = makeAttachment(api => new IframePiPHost(top, api.getIFrame(), api, { showToolbarButton: false }));
+        const parentPost = vi.spyOn(fixture.frame.contentWindow!.parent, 'postMessage').mockImplementation(() => undefined);
+        const stranger = makeFrame().contentWindow!;
+        const embedded = startEmbeddedPlugin(fixture.frame, true, { allowedParentOrigins: [ '*' ], showToolbarButton });
+        const origin = 'http://sdk.example.localhost:8080';
+        const originalButtonIds = showToolbarButton ? [ 'existing', BUTTON_ID ] : [ 'existing' ];
+        const preference = { channel: BRIDGE_CHANNEL, hidden: true, protocol: 1, type: 'toolbar-preference' };
+
+        expect(embedded.buttonIds()).toEqual(originalButtonIds);
+        fixture.receive({ type: 'available' });
+        expect(fixture.post).toHaveBeenLastCalledWith(preference, MEET_ORIGIN);
+        expect(fixture.post.mock.calls.every(([ message ]) => message.type === 'toolbar-preference')).toBe(true);
+
+        embedded.receive(preference, 'null');
+        embedded.receive(preference, origin, stranger);
+        embedded.receive({ ...preference, hidden: 'true' }, origin);
+        expect(embedded.buttonIds()).toEqual(originalButtonIds);
+        embedded.receive(preference, origin);
+        expect(embedded.buttonIds()).toEqual([ 'existing' ]);
+
+        const connection = 'unconnected';
+
+        embedded.receive({ automatic: true, connection, type: 'opened', windowId: 'unopened' }, origin);
+        fixture.receive({ connection, labels: {}, lang: 'en', status: JOINED, type: 'status' });
+        expect(embedded.plugin.getState()).toMatchObject({ mode: 'none', open: false, pending: false });
+        expect(fixture.host.getState()).toMatchObject({ connected: false, open: false, ready: false, supported: false });
+        await expect(fixture.host.open()).resolves.toBe(false);
+        expect(createMediaPeer).not.toHaveBeenCalled();
+        expect(embedded.createMediaPeer).not.toHaveBeenCalled();
+        expect(mediaSession.setActionHandler).not.toHaveBeenCalled();
+        expect(embedded.mediaSession.setActionHandler).not.toHaveBeenCalled();
+
+        fixture.listeners.get('_willDispose')!();
+        const restorePreference = { ...preference, hidden: false };
+
+        expect(fixture.post).toHaveBeenLastCalledWith(restorePreference, MEET_ORIGIN);
+        embedded.receive(restorePreference, origin);
+        expect(embedded.buttonIds()).toEqual(originalButtonIds);
+        expect(fixture.host.destroyed).toBe(true);
+        expect(parentPost).toHaveBeenCalledExactlyOnceWith({ channel: BRIDGE_CHANNEL, protocol: 1, type: 'available' }, '*');
+    });
+
+    it('never sends conference messages to a wildcard target', () => {
+        const target = makeFrame().contentWindow!;
+        const post = vi.spyOn(target, 'postMessage').mockImplementation(() => undefined);
+        const connection = 'test-connection';
+        const discovery = { connection, status: JOINED, type: 'available' as const };
+
+        sendIframeMessage(target, '*', { connection, labels: {}, lang: 'en', status: JOINED, type: 'status' });
+        sendIframeMessage(target, '*', { connection, type: 'request-open' });
+        sendIframeMessage(target, '*', discovery);
+
+        expect(post).toHaveBeenCalledExactlyOnceWith({ channel: BRIDGE_CHANNEL, protocol: 1, type: 'available' }, '*');
     });
 
     it('authenticates origin, frame source and connection before accepting any status', async () => {

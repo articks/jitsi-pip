@@ -1,5 +1,5 @@
 /*!
- * Jitsi Meet Browser PiP v1.3.2
+ * Jitsi Meet Browser PiP v1.3.4
  * https://github.com/articks/jitsi-pip
  *
  * MIT License
@@ -28,21 +28,31 @@
 (() => {
   // src/iframe/protocol.ts
   var BRIDGE_CHANNEL = "jitsi-browser-pip";
+  var ANY_PARENT_ORIGIN = "*";
   var PROTOCOL_VERSION = 1;
   var MAX_LABEL_LENGTH = 1024;
   var MAX_AVATAR_LENGTH = 32768;
-  function exactWebOrigin(value) {
+  function parseHttpOrigin(value) {
     if (typeof value !== "string") {
       return void 0;
     }
     try {
       const url = new URL(value);
-      const loopback = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
-      if ((url.protocol === "https:" || url.protocol === "http:" && loopback) && !url.username && !url.password && url.pathname === "/" && !url.search && !url.hash) {
-        return url.origin;
+      if ((url.protocol === "https:" || url.protocol === "http:") && !url.username && !url.password && url.pathname === "/" && !url.search && !url.hash) {
+        return url;
       }
     } catch {
     }
+  }
+  function exactWebOrigin(value) {
+    const url = parseHttpOrigin(value);
+    const loopback = url && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+    return url && (url.protocol === "https:" || loopback) ? url.origin : void 0;
+  }
+  function isAllowedParentOrigin(origin, allowedOrigins = []) {
+    const anyParent = allowedOrigins.includes(ANY_PARENT_ORIGIN);
+    const exactOrigin = anyParent ? parseHttpOrigin(origin)?.origin : exactWebOrigin(origin);
+    return exactOrigin !== void 0 && exactOrigin === origin && (anyParent || allowedOrigins.includes(exactOrigin));
   }
   function avatarUrlForEmbed(value, base) {
     if (!value || value.length > MAX_AVATAR_LENGTH) {
@@ -60,6 +70,12 @@
     }
   }
   function sendIframeMessage(target, targetOrigin, message) {
+    if (targetOrigin === ANY_PARENT_ORIGIN) {
+      if (message.type === "available") {
+        target.postMessage({ channel: BRIDGE_CHANNEL, protocol: PROTOCOL_VERSION, type: "available" }, targetOrigin);
+      }
+      return;
+    }
     target.postMessage({ ...message, channel: BRIDGE_CHANNEL, protocol: PROTOCOL_VERSION }, targetOrigin);
   }
   function isRecord(value) {
@@ -112,6 +128,9 @@
     }
     if (raw.type === "available") {
       return { type: "available" };
+    }
+    if (raw.type === "toolbar-preference") {
+      return typeof raw.hidden === "boolean" ? { hidden: raw.hidden, type: "toolbar-preference" } : void 0;
     }
     if (!isId(raw.connection)) {
       return void 0;
@@ -207,6 +226,9 @@
     return Math.min(4, Math.max(1, Math.trunc(parsed)));
   }
   function normalizeParentOrigins(value) {
+    if (value === ANY_PARENT_ORIGIN || Array.isArray(value) && value.some((origin) => typeof origin === "string" && origin.trim() === ANY_PARENT_ORIGIN)) {
+      return [ANY_PARENT_ORIGIN];
+    }
     return Array.isArray(value) ? [...new Set(value.map(exactWebOrigin).filter((origin) => origin !== void 0))] : [];
   }
   function normalizeConfig(config) {
@@ -262,7 +284,11 @@
   }
   function prepareJitsiConfig(host) {
     const root = host.config ?? {};
-    const normalized = normalizeConfig(root.browserPip);
+    const config = root.browserPip;
+    const normalized = normalizeConfig({
+      ...config,
+      allowedParentOrigins: config && Object.prototype.hasOwnProperty.call(config, "allowedParentOrigins") ? config.allowedParentOrigins : host.document.currentScript?.getAttribute("data-parent-origins")?.split(",")
+    });
     host.config = root;
     root.browserPip = normalized;
     if (normalized.enabled) {
@@ -1057,7 +1083,7 @@ body { background: #111827; }
       this.source.setToolbarButtonHidden(false);
     };
     onMessage = (event) => {
-      if (event.source !== this.host.parent || !this.config.allowedParentOrigins?.includes(event.origin)) {
+      if (event.source !== this.host.parent || !isAllowedParentOrigin(event.origin, this.config.allowedParentOrigins)) {
         return;
       }
       const message = readIframeMessage(event.data);
@@ -1065,6 +1091,12 @@ body { background: #111827; }
         return;
       }
       const connection = this.connection;
+      if (message.type === "toolbar-preference") {
+        if (!connection) {
+          this.source.setToolbarButtonHidden(message.hidden);
+        }
+        return;
+      }
       if (message.type === "hello") {
         if (connection?.id !== message.connection || connection.origin !== event.origin) {
           this.clearMediaWindow();
@@ -1241,7 +1273,7 @@ body { background: #111827; }
   }
 
   // src/version.ts
-  var PLUGIN_VERSION = "1.3.2";
+  var PLUGIN_VERSION = "1.3.4";
 
   // src/plugin.ts
   function isAutoPiPProtocolEligible(protocol) {

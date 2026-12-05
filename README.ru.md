@@ -13,7 +13,7 @@ Standalone-плагин для Jitsi Meet, который открывает о�
 Для production скопируйте `dist/jitsi-meet-pip.min.js` в доступный Jitsi каталог, например `/usr/share/jitsi-meet/libs/`, и добавьте в `plugin.head.html`:
 
 ```html
-<script src="/libs/jitsi-meet-pip.min.js?v=1.3.2"></script>
+<script src="/libs/jitsi-meet-pip.min.js?v=1.3.4"></script>
 ```
 
 `plugin.head.html` штатного Jitsi 2.0.11146 подключается после `app.bundle.min.js`. Плагин сначала добавляет кнопку в глобальный `config.customToolbarButtons`, а после появления `APP.store` синхронизирует её с Redux-конфигурацией. Это сохраняет кнопку даже при асинхронной повторной загрузке `config.js` самим Jitsi.
@@ -74,7 +74,7 @@ config.browserPip = {
            allowedParentOrigins: ['https://portal.example.com']
        };
    </script>
-   <script src="/libs/jitsi-meet-pip.min.js?v=1.3.2"></script>
+   <script src="/libs/jitsi-meet-pip.min.js?v=1.3.4"></script>
    ```
 
 2. На странице с SDK загрузите `dist/jitsi-meet-pip-embed.min.js` из ресурсов своего сайта или доверенного Jitsi. Обе сборки плагина должны быть одной версии. После создания `JitsiMeetExternalAPI` вызовите `JitsiBrowserPiPEmbed.attach(api)`.
@@ -83,7 +83,7 @@ config.browserPip = {
    <div id="conference"></div>
    <button id="open-pip" type="button">Картинка в картинке</button>
    <script src="https://meet.example.com/external_api.js"></script>
-   <script src="/assets/jitsi-meet-pip-embed.min.js?v=1.3.2"></script>
+   <script src="/assets/jitsi-meet-pip-embed.min.js?v=1.3.4"></script>
    <script>
        const api = new JitsiMeetExternalAPI('meet.example.com', {
            roomName: 'ExampleRoom',
@@ -109,6 +109,19 @@ config.browserPip = {
 
 При `autoOpen: true` обработчик Media Session регистрируется на странице SDK после входа пользователя в конференцию. В Chrome и Edge проверяйте автоматическое открытие при смене вкладки по HTTPS с активной камерой или микрофоном и разрешением «Автоматическая картинка в картинке» для сайта SDK. Окно откроется, когда браузер пришлёт `enterpictureinpicture`. `closeAutoOnReturn` закрывает автоматически открытое окно при возврате на вкладку. Доставку нативного события проверьте на ваших origin. См. [совместимость IFrame SDK](docs/COMPATIBILITY.ru.md#iframe-sdk).
 
+### Origin родителя в теге скрипта
+
+В `plugin.head.html` Jitsi можно указать список origin через запятую прямо на теге основной сборки:
+
+```html
+<script src="/libs/jitsi-meet-pip.min.js?v=1.3.4"
+        data-parent-origins="https://portal.example.com,https://portal2.example.com"></script>
+```
+
+Явно заданный `config.browserPip.allowedParentOrigins` имеет приоритет, в том числе если он равен `[]`. Если не заданы ни конфиг, ни атрибут, ни один родительский origin не считается доверенным. Атрибут указывают на скрипте в Jitsi, а не на адаптере SDK.
+
+С `1.3.4` настройки `data-parent-origins="*"`, `allowedParentOrigins: '*'` и `allowedParentOrigins: ['*']` разрешают любой HTTP- или HTTPS-родитель, в том числе HTTP вне loopback. Непрозрачный origin `null` не принимается: его нельзя точно адресовать. Явные списки origin по-прежнему принимают HTTPS и локальный HTTP loopback. Используйте точный список, если встраивание не ограничено доверенными сайтами: при `*` любая разрешённая страница может подключиться к мосту, получить видео и отправлять команды управления. На `*` отправляется только объявление о наличии плагина, а данные и команды связаны с точным origin и окном. Браузерные требования к PiP и Auto PiP не меняются.
+
 ### Скрытие кнопки PiP в одном iframe
 
 Передайте настройку конкретной встречи при первом подключении адаптера:
@@ -120,7 +133,7 @@ const pip = JitsiBrowserPiPEmbed.attach(api, {
 });
 ```
 
-Только `false` скрывает кнопку после подключения доверенного адаптера. Остальные встречи сохраняют настройку Jitsi. Если сервер уже скрыл кнопку, адаптер не может показать её снова. Auto PiP и `pip.open()` не меняются. Флаг передаётся адаптером, не через `configOverwrite` Jitsi. Для этого нужны обе сборки с поддержкой настройки.
+Только `false` скрывает кнопку в доверенном iframe. Остальные встречи сохраняют настройку Jitsi. Если сервер уже скрыл кнопку, адаптер не может показать её снова. Когда у родительской страницы нет Document PiP, адаптер всё равно может передать настройку кнопки без подключения медиамоста. Auto PiP и `pip.open()` не меняются. Флаг передаётся адаптером, не через `configOverwrite` Jitsi. Для этого обновите обе сборки.
 
 ## Подписи и локализация
 

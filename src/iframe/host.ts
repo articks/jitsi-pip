@@ -66,7 +66,7 @@ export interface IframePiPHostState {
     supported: boolean;
 }
 
-type ToFrame = Exclude<IframeMessage, { type: 'available'; }>;
+type ToFrame = Extract<IframeMessage, { connection: string; }>;
 type WithoutConnection<T> = T extends unknown ? Omit<T, 'connection'> : never;
 type ToCurrentFrame = WithoutConnection<ToFrame>;
 
@@ -109,17 +109,19 @@ export class IframePiPHost {
             && typeof host.RTCPeerConnection === 'function'
             && typeof host.crypto?.randomUUID === 'function');
 
-        if (!this.supported) {
+        if (!this.supported && !(this.origin && host.top === host && this.hideToolbarButton)) {
             return;
         }
 
         host.addEventListener('message', this.onMessage);
         host.addEventListener('pagehide', this.disconnect);
         host.addEventListener('pageshow', this.onPageShow);
-        host.document.addEventListener('visibilitychange', this.onVisibilityChange);
         frame.addEventListener('load', this.connect);
-        for (const event of CLOSE_EVENTS) {
-            api.addListener?.(event, this.onConferenceLeft);
+        if (this.supported) {
+            host.document.addEventListener('visibilitychange', this.onVisibilityChange);
+            for (const event of CLOSE_EVENTS) {
+                api.addListener?.(event, this.onConferenceLeft);
+            }
         }
         api.addListener?.('_willDispose', this.onSdkDispose);
         this.connect();
@@ -184,10 +186,12 @@ export class IframePiPHost {
         this.host.removeEventListener('message', this.onMessage);
         this.host.removeEventListener('pagehide', this.disconnect);
         this.host.removeEventListener('pageshow', this.onPageShow);
-        this.host.document.removeEventListener('visibilitychange', this.onVisibilityChange);
         this.frame.removeEventListener('load', this.connect);
-        for (const event of CLOSE_EVENTS) {
-            this.api.removeListener?.(event, this.onConferenceLeft);
+        if (this.supported) {
+            this.host.document.removeEventListener('visibilitychange', this.onVisibilityChange);
+            for (const event of CLOSE_EVENTS) {
+                this.api.removeListener?.(event, this.onConferenceLeft);
+            }
         }
         this.api.removeListener?.('_willDispose', this.onSdkDispose);
     }
@@ -197,6 +201,10 @@ export class IframePiPHost {
     }
 
     private readonly connect = (): void => {
+        if (!this.supported) {
+            this.sendToolbarPreference(true);
+            return;
+        }
         this.resetConnection();
         this.connection = this.host.crypto.randomUUID();
         this.sendHello();
@@ -206,7 +214,19 @@ export class IframePiPHost {
         this.send(this.hideToolbarButton ? { showToolbarButton: false, type: 'hello' } : { type: 'hello' });
     }
 
+    private sendToolbarPreference(hidden: boolean): void {
+        const target = this.frame.contentWindow;
+
+        if (this.hideToolbarButton && target && this.origin && this.frame.isConnected && this.host.top === this.host) {
+            sendIframeMessage(target, this.origin, { hidden, type: 'toolbar-preference' });
+        }
+    }
+
     private readonly disconnect = (): void => {
+        if (!this.supported) {
+            this.sendToolbarPreference(false);
+            return;
+        }
         this.resetConnection();
         this.send({ type: 'detach' });
         this.connection = undefined;
@@ -249,10 +269,14 @@ export class IframePiPHost {
         const message = readIframeMessage(event.data);
 
         if (message?.type === 'available') {
-            this.sendHello();
+            if (this.supported) {
+                this.sendHello();
+            } else {
+                this.sendToolbarPreference(true);
+            }
             return;
         }
-        if (!message || message.connection !== this.connection) {
+        if (!message || message.type === 'toolbar-preference' || message.connection !== this.connection) {
             return;
         }
 

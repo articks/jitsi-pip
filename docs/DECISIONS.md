@@ -14,6 +14,8 @@
 - A regular build produces readable and minified variants of the main plugin and the optional IFrame SDK adapter. Each file embeds the MIT notice.
 - Both Document PiP modes use the same renderer. The original Jitsi tab supplies its selected tracks directly, and the IFrame SDK adapter supplies tracks received from the meeting iframe.
 - The iframe mode starts after a handshake between a configured parent origin and the exact frame returned by `api.getIFrame()`. The standalone page and the Video PiP fallback are selected by browser capabilities and handshake state.
+- Parent origins default to an empty list. The classic script reads `data-parent-origins` at startup only if the JS config has no explicit origin setting. An explicit wildcard sends only a fixed discovery message to `*`; the rest of the bridge uses the exact origin negotiated with the immediate parent.
+- The wildcard accepts canonical HTTP(S) parent origins. A parent without Document PiP that requests a hidden toolbar button sends only a targeted toolbar preference, without negotiating media, receiving conference status or registering Auto PiP.
 - The bridge sends metadata, controls and WebRTC signaling over `postMessage`. A separate video-only WebRTC connection with no external ICE servers exists while PiP is open. It carries the selected tracks, leaving the conference and its audio in the iframe.
 
 ## Participants and media
