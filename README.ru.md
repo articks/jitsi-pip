@@ -13,7 +13,7 @@ Standalone-плагин для Jitsi Meet, который открывает о�
 Для production скопируйте `dist/jitsi-meet-pip.min.js` в доступный Jitsi каталог, например `/usr/share/jitsi-meet/libs/`, и добавьте в `plugin.head.html`:
 
 ```html
-<script src="/libs/jitsi-meet-pip.min.js?v=1.3.4"></script>
+<script src="/libs/jitsi-meet-pip.min.js?v=1.3.5"></script>
 ```
 
 `plugin.head.html` штатного Jitsi 2.0.11146 подключается после `app.bundle.min.js`. Плагин сначала добавляет кнопку в глобальный `config.customToolbarButtons`, а после появления `APP.store` синхронизирует её с Redux-конфигурацией. Это сохраняет кнопку даже при асинхронной повторной загрузке `config.js` самим Jitsi.
@@ -74,7 +74,7 @@ config.browserPip = {
            allowedParentOrigins: ['https://portal.example.com']
        };
    </script>
-   <script src="/libs/jitsi-meet-pip.min.js?v=1.3.4"></script>
+   <script src="/libs/jitsi-meet-pip.min.js?v=1.3.5"></script>
    ```
 
 2. На странице с SDK загрузите `dist/jitsi-meet-pip-embed.min.js` из ресурсов своего сайта или доверенного Jitsi. Обе сборки плагина должны быть одной версии. После создания `JitsiMeetExternalAPI` вызовите `JitsiBrowserPiPEmbed.attach(api)`.
@@ -83,7 +83,7 @@ config.browserPip = {
    <div id="conference"></div>
    <button id="open-pip" type="button">Картинка в картинке</button>
    <script src="https://meet.example.com/external_api.js"></script>
-   <script src="/assets/jitsi-meet-pip-embed.min.js?v=1.3.4"></script>
+   <script src="/assets/jitsi-meet-pip-embed.min.js?v=1.3.5"></script>
    <script>
        const api = new JitsiMeetExternalAPI('meet.example.com', {
            roomName: 'ExampleRoom',
@@ -114,7 +114,7 @@ config.browserPip = {
 В `plugin.head.html` Jitsi можно указать список origin через запятую прямо на теге основной сборки:
 
 ```html
-<script src="/libs/jitsi-meet-pip.min.js?v=1.3.4"
+<script src="/libs/jitsi-meet-pip.min.js?v=1.3.5"
         data-parent-origins="https://portal.example.com,https://portal2.example.com"></script>
 ```
 
@@ -134,6 +134,10 @@ const pip = JitsiBrowserPiPEmbed.attach(api, {
 ```
 
 Только `false` скрывает кнопку в доверенном iframe. Остальные встречи сохраняют настройку Jitsi. Если сервер уже скрыл кнопку, адаптер не может показать её снова. Когда у родительской страницы нет Document PiP, адаптер всё равно может передать настройку кнопки без подключения медиамоста. Auto PiP и `pip.open()` не меняются. Флаг передаётся адаптером, не через `configOverwrite` Jitsi. Для этого обновите обе сборки.
+
+### Аватары на домене родительской страницы
+
+Опциональный обработчик `allowParentAvatarUrl(url)` в `JitsiBrowserPiPEmbed.attach(api, options)` управляет загрузкой аватаров с origin родительской страницы, когда Jitsi открыт в iframe другого origin. Адаптер загружает изображение, если обработчик вернул `true`. Разрешайте только выделенный маршрут выдачи аватаров приложения.
 
 ## Подписи и локализация
 

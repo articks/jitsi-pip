@@ -18,6 +18,7 @@ export interface IFrameSdkApi {
 }
 
 export interface IframePiPAttachOptions {
+    allowParentAvatarUrl?: (url: URL) => boolean;
     showToolbarButton?: boolean;
 }
 
@@ -93,6 +94,7 @@ export class IframePiPHost {
     private snapshot?: IframeSnapshot;
     private status?: IframeStatus;
     private readonly hideToolbarButton: boolean;
+    private readonly allowParentAvatarUrl?: (url: URL) => boolean;
     private readonly origin?: string;
     private readonly supported: boolean;
 
@@ -103,6 +105,9 @@ export class IframePiPHost {
             options?: IframePiPAttachOptions
     ) {
         this.hideToolbarButton = options?.showToolbarButton === false;
+        if (typeof options?.allowParentAvatarUrl === 'function') {
+            this.allowParentAvatarUrl = options.allowParentAvatarUrl;
+        }
         this.origin = getFrameOrigin(frame);
         this.supported = Boolean(this.origin && host.top === host
             && typeof host.documentPictureInPicture?.requestWindow === 'function'
@@ -566,6 +571,14 @@ export class IframePiPHost {
         }
     }
 
+    private canLoadParentAvatar(avatarURL: string): boolean {
+        try {
+            return this.allowParentAvatarUrl?.(new URL(avatarURL)) === true;
+        } catch {
+            return false;
+        }
+    }
+
     private render(active: OpenWindow): void {
         const snapshot = this.snapshot;
         const trackFor = (slot: number, hasVideo: boolean) => {
@@ -575,13 +588,17 @@ export class IframePiPHost {
                 ? relay.viewTrack : undefined;
         };
         const renderTile = (tile: IframeTile, slot: number) => {
-            const avatarURL = avatarUrlForEmbed(tile.avatarURL);
+            let avatarURL = avatarUrlForEmbed(tile.avatarURL);
             const hostOrigin = this.host.location.origin;
-            const targetsHost = this.origin !== hostOrigin && avatarURL?.startsWith(`${hostOrigin}/`);
+
+            if (avatarURL && this.origin !== hostOrigin && avatarURL.startsWith(`${hostOrigin}/`)
+                && !this.canLoadParentAvatar(avatarURL)) {
+                avatarURL = undefined;
+            }
 
             return {
                 participant: {
-                    avatarURL: targetsHost ? undefined : avatarURL,
+                    avatarURL,
                     id: tile.id,
                     local: tile.local,
                     name: tile.name

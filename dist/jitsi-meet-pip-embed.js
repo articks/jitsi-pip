@@ -1,5 +1,5 @@
 /*!
- * Jitsi Meet Browser PiP v1.3.4
+ * Jitsi Meet Browser PiP v1.3.5
  * https://github.com/articks/jitsi-pip
  *
  * MIT License
@@ -27,7 +27,7 @@
 "use strict";
 (() => {
   // src/version.ts
-  var PLUGIN_VERSION = "1.3.4";
+  var PLUGIN_VERSION = "1.3.5";
 
   // src/iframe/protocol.ts
   var BRIDGE_CHANNEL = "jitsi-browser-pip";
@@ -755,6 +755,9 @@ body { background: #111827; }
       this.frame = frame;
       this.api = api;
       this.hideToolbarButton = options?.showToolbarButton === false;
+      if (typeof options?.allowParentAvatarUrl === "function") {
+        this.allowParentAvatarUrl = options.allowParentAvatarUrl;
+      }
       this.origin = getFrameOrigin(frame);
       this.supported = Boolean(this.origin && host.top === host && typeof host.documentPictureInPicture?.requestWindow === "function" && typeof host.RTCPeerConnection === "function" && typeof host.crypto?.randomUUID === "function");
       if (!this.supported && !(this.origin && host.top === host && this.hideToolbarButton)) {
@@ -787,6 +790,7 @@ body { background: #111827; }
     snapshot;
     status;
     hideToolbarButton;
+    allowParentAvatarUrl;
     origin;
     supported;
     get destroyed() {
@@ -1165,6 +1169,13 @@ body { background: #111827; }
         native.removeEventListener(event, onChange);
       }
     }
+    canLoadParentAvatar(avatarURL) {
+      try {
+        return this.allowParentAvatarUrl?.(new URL(avatarURL)) === true;
+      } catch {
+        return false;
+      }
+    }
     render(active) {
       const snapshot = this.snapshot;
       const trackFor = (slot, hasVideo) => {
@@ -1172,12 +1183,14 @@ body { background: #111827; }
         return hasVideo && relay && !relay.native.muted && relay.native.readyState === "live" ? relay.viewTrack : void 0;
       };
       const renderTile = (tile, slot) => {
-        const avatarURL = avatarUrlForEmbed(tile.avatarURL);
+        let avatarURL = avatarUrlForEmbed(tile.avatarURL);
         const hostOrigin = this.host.location.origin;
-        const targetsHost = this.origin !== hostOrigin && avatarURL?.startsWith(`${hostOrigin}/`);
+        if (avatarURL && this.origin !== hostOrigin && avatarURL.startsWith(`${hostOrigin}/`) && !this.canLoadParentAvatar(avatarURL)) {
+          avatarURL = void 0;
+        }
         return {
           participant: {
-            avatarURL: targetsHost ? void 0 : avatarURL,
+            avatarURL,
             id: tile.id,
             local: tile.local,
             name: tile.name

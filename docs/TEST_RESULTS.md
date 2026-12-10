@@ -2,6 +2,11 @@
 
 [Русский](TEST_RESULTS.ru.md) | English
 
+## Version 1.3.5
+
+- `npm run check` passed with 69 tests, four distribution bundles, and the Jitsi `2.0.11146` compatibility contract. The same contract passed against `stable/jitsi-meet_11509`.
+- Cross-origin IFrame SDK tests verified parent-origin avatar handling with no callback, an explicit URL approval, and a callback that throws.
+
 ## Version 1.3.4
 
 - `npm run check` passed in local Docker without network access: 66 tests, four distribution bundles, and the Jitsi `2.0.11146` compatibility contract. The same contract passed against `stable/jitsi-meet_11509`.

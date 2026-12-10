@@ -473,6 +473,53 @@ describe('IFrame SDK PiP integration', () => {
         });
     });
 
+    it.each([
+        { name: 'no validator', allowParentAvatarUrl: undefined, expectedAvatars: [] },
+        {
+            name: 'a validator for one avatar',
+            allowParentAvatarUrl: (url: URL) => url.pathname === '/avatars/approved.webp',
+            expectedAvatars: [ '/avatars/approved.webp' ]
+        },
+        {
+            name: 'a failing validator',
+            allowParentAvatarUrl: () => { throw new Error('Invalid avatar'); },
+            expectedAvatars: []
+        }
+    ])('restricts avatar requests to the parent origin with $name', async ({ allowParentAvatarUrl, expectedAvatars }) => {
+        const fixture = makeHost(api => new IframePiPHost(
+            window as unknown as JitsiHostWindow, api.getIFrame(), api, { allowParentAvatarUrl }
+        ));
+
+        fixture.status();
+        await expect(fixture.host.open()).resolves.toBe(true);
+
+        const windowId = fixture.post.mock.calls.find(([ message ]) => message.type === 'opened')?.[0].windowId;
+        const createElement = vi.spyOn(fixture.pip.document, 'createElement');
+        const origin = window.location.origin;
+
+        fixture.receive({
+            snapshot: {
+                audioMuted: false,
+                featured: {
+                    avatarURL: origin + '/avatars/approved.webp', hasVideo: false, id: 'alice', local: false, name: 'Alice'
+                },
+                participantCounts: { conference: 2, lobby: 0 },
+                participants: [ {
+                    avatarURL: origin + '/other', hasVideo: false, id: 'bob', local: false, name: 'Bob', slot: 1
+                } ],
+                videoMuted: true
+            },
+            type: 'snapshot',
+            windowId
+        });
+
+        const avatars = createElement.mock.results.map(result => result.value)
+            .filter(element => element.tagName === 'IMG')
+            .map(element => element.getAttribute('src'));
+
+        expect(avatars).toEqual(expectedAvatars.map(path => origin + path));
+    });
+
     it('suppresses only automatic opening after dismissal and clears session resources on conference leave', async () => {
         const fixture = makeHost();
 

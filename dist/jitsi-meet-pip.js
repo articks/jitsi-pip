@@ -1,5 +1,5 @@
 /*!
- * Jitsi Meet Browser PiP v1.3.4
+ * Jitsi Meet Browser PiP v1.3.5
  * https://github.com/articks/jitsi-pip
  *
  * MIT License
@@ -1273,7 +1273,7 @@ body { background: #111827; }
   }
 
   // src/version.ts
-  var PLUGIN_VERSION = "1.3.4";
+  var PLUGIN_VERSION = "1.3.5";
 
   // src/plugin.ts
   function isAutoPiPProtocolEligible(protocol) {
